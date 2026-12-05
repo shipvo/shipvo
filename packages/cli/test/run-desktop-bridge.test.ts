@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createContext, runInContext } from "node:vm";
-import { parseKeyCombo, routeMessage, buildTree, desktopBridgeScript } from "../src/run-desktop-bridge";
+import { parseKeyCombo, routeMessage, buildTree, desktopBridgeScript, gameKey, validatePlay } from "../src/run-desktop-bridge";
 
 // ---- a small fake DOM: just what the tree builder and the bridge touch ----
 
@@ -345,5 +345,81 @@ describe("the page script (run in a vm over the fake DOM)", () => {
     delete b.win.__SHIPVO_DESKTOP_HOST__;
     const r = await b.ask({ id: 1, type: "menu", path: ["File", "Save"] });
     expect(r).toMatchObject({ ok: false, code: "not_ready" });
+  });
+});
+
+// ---- playing a game: a typed policy of action probabilities, run at game speed ----
+
+describe("gameKey", () => {
+  it("names the keys a game reads, modifiers included", () => {
+    expect(gameKey("w")).toEqual({ key: "w", code: "KeyW", keyCode: 87, location: 0 });
+    expect(gameKey("ArrowLeft")).toMatchObject({ key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 });
+    expect(gameKey("left")).toMatchObject({ code: "ArrowLeft" });
+    expect(gameKey("Shift")).toEqual({ key: "Shift", code: "ShiftLeft", keyCode: 16, location: 1 });
+    expect(gameKey("space")).toMatchObject({ key: " ", code: "Space" });
+    expect(gameKey("7")).toMatchObject({ code: "Digit7", keyCode: 55 });
+    expect(gameKey("F11")).toMatchObject({ code: "F11", keyCode: 122 });
+    expect(() => gameKey("Banana")).toThrow(/not a key name/);
+  });
+});
+
+describe("validatePlay", () => {
+  const ok = { actions: { throttle: ["w"], left: ["w", "a"], coast: [] }, probs: { throttle: 3, coast: 1 } };
+  it("normalises the probabilities and fills the timing defaults", () => {
+    const r = validatePlay({ ...ok, rules: [{ when: "speed < 5", probs: { throttle: 1 } }], observe: { speed: "window.game.speed" } });
+    expect(r.probs).toEqual({ throttle: 0.75, coast: 0.25 });
+    expect(r.rules[0].probs).toEqual({ throttle: 1 });
+    expect(r).toMatchObject({ action: "play", duration_ms: 5000, tick_ms: 100, frames: 2, seed: 1 });
+    expect(routeMessage({ id: 1, type: "play", ...ok })).toMatchObject({ action: "play" });
+  });
+  it("lists every problem with its path, like a schema, and runs nothing", () => {
+    let msg = "", code = "";
+    try { validatePlay({ actions: { throttle: ["Banana"], "bad name": ["w"] }, probs: { fly: 1 }, rules: [{ when: "", probs: {} }], observe: { t: "1" }, duration_ms: 99999, frames: 9 }); }
+    catch (e: any) { msg = e.message; code = e.code; }
+    expect(code).toBe("bad_policy");
+    expect(msg).toMatch(/nothing ran/);
+    expect(msg).toMatch(/actions\.throttle: "Banana" is not a key name/);
+    expect(msg).toMatch(/actions\.bad name: a name is/);
+    expect(msg).toMatch(/probs\.fly: not one of the actions/);
+    expect(msg).toMatch(/rules\[0\]\.when/);
+    expect(msg).toMatch(/observe\.t: /);
+    expect(msg).toMatch(/duration_ms: a number from 500 to 20000/);
+    expect(msg).toMatch(/frames: a whole number from 0 to 4/);
+    expect(() => validatePlay({ actions: { a: ["w"] }, probs: { a: 0 } })).toThrow(/add up to 0/);
+    expect(() => validatePlay({ probs: { a: 1 } })).toThrow(/actions: an object/);
+  });
+});
+
+describe("play in the page script", () => {
+  it("reads the observed values, follows the first true rule, holds and releases keys, and reports a trace", async () => {
+    const b = boot();
+    b.win.performance = performance;
+    Object.assign(b.d.appDoc.defaultView, { Function });
+    const r = await b.ask({ id: 9, type: "play", actions: { left: ["a", "Shift"], coast: [] }, observe: { v: "2 + 3" }, rules: [{ when: "v > 4 && tick < 3", probs: { left: 1 } }], probs: { coast: 1 }, duration_ms: 600, tick_ms: 50, frames: 0, seed: 7 }, 900);
+    expect(r).toMatchObject({ id: 9, type: "play", ok: true });
+    expect(r.counts.left).toBe(3);
+    expect(r.counts.coast).toBeGreaterThan(3);
+    expect(r.rule_hits.rules[0]).toBe(3);
+    expect(r.segments.slice(0, 2)).toMatchObject([{ action: "left", by: "rules[0]" }, { action: "coast", by: "probs" }]);
+    expect(r.samples[0]).toMatchObject({ v: 5 });
+    expect(r.final).toEqual({ v: 5 });
+    const keys = b.d.appDoc.body.events.map((e: any) => e.type + ":" + e.init.code);
+    expect(keys).toEqual(["keydown:KeyA", "keydown:ShiftLeft", "keyup:KeyA", "keyup:ShiftLeft"]);
+    expect(b.d.appDoc.body.events[1].init.shiftKey).toBe(true); // a real Shift keydown reports shiftKey on itself
+  });
+  it("reports an expression that throws instead of failing the run", async () => {
+    const b = boot();
+    b.win.performance = performance;
+    Object.assign(b.d.appDoc.defaultView, { Function });
+    const r = await b.ask({ id: 10, type: "play", actions: { go: ["w"] }, observe: { x: "missing.value" }, probs: { go: 1 }, duration_ms: 500, tick_ms: 100, frames: 0 }, 800);
+    expect(r.ok).toBe(true);
+    expect(r.errors["observe.x"]).toMatch(/missing/);
+    expect(r.final).toEqual({ x: null });
+  });
+  it("refuses a policy that does not match the schema before touching the app", async () => {
+    const b = boot();
+    const r = await b.ask({ id: 11, type: "play", actions: { go: ["Banana"] }, probs: { go: 1 } });
+    expect(r).toMatchObject({ ok: false, code: "bad_policy" });
+    expect(b.d.appDoc.body.events).toHaveLength(0);
   });
 });

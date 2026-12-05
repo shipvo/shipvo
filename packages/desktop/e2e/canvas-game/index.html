@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Block Run</title></head>
+<body style="margin:0;background:#111">
+<!-- A tiny WebGL game for the play e2e: D moves the block right, A left, Shift doubles the speed. -->
+<canvas id="c" width="320" height="200"></canvas>
+<p id="hud">x 0</p>
+<script>
+const c = document.getElementById("c"), gl = c.getContext("webgl"), hud = document.getElementById("hud");
+const keys = {};
+addEventListener("keydown", (e) => { keys[e.code] = true; });
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+window.game = { x: 20, frames: 0 };
+function frame() {
+  game.frames++;
+  const v = keys.ShiftLeft ? 4 : 2;
+  if (keys.KeyD) game.x = Math.min(280, game.x + v);
+  if (keys.KeyA) game.x = Math.max(0, game.x - v);
+  gl.disable(gl.SCISSOR_TEST); gl.clearColor(0.1, 0.12, 0.2, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.round(game.x), 80, 40, 40); gl.clearColor(1, 0.45, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  hud.textContent = "x " + Math.round(game.x);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body></html>

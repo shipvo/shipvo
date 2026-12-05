@@ -54,7 +54,7 @@ export function parseKeyCombo(keys: string, os: DesktopOS): KeyCombo {
 }
 
 export type DesktopRequest = { id: number; type: string; [key: string]: unknown };
-export type RoutedRequest = { action: "screen" | "click" | "type" | "key" | "scroll" | "drag" | "menu" | "window" | "set_desktop" | "desktop_log" | "desktop_reset"; [key: string]: unknown };
+export type RoutedRequest = { action: "screen" | "play" | "click" | "type" | "key" | "scroll" | "drag" | "menu" | "window" | "set_desktop" | "desktop_log" | "desktop_reset"; [key: string]: unknown };
 
 /**
  * Turns a driver message into one of the desktop actions, with its arguments checked.
@@ -65,7 +65,8 @@ export function routeMessage(m: Record<string, unknown>): RoutedRequest {
   const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
   const type = String(m.type ?? "");
   switch (type) {
-    case "screen": case "tree": return { action: "screen" };
+    case "screen": case "tree": return m.image === true ? { action: "screen", image: true } : { action: "screen" };
+    case "play": return (validatePlay as any)(m);
     case "tap": case "click": {
       const ref = str(m.ref);
       if (!ref) throw bad("bad_request", `${type} needs a ref from the screen.`);
@@ -128,6 +129,103 @@ export function routeMessage(m: Record<string, unknown>): RoutedRequest {
     case "desktop_reset": return { action: "desktop_reset" };
     default: throw bad("unknown_request", "unknown request: " + type);
   }
+}
+
+export type GameKey = { key: string; code: string; keyCode: number; location: number };
+
+/** A key a game reads, by name: a letter, a digit, an arrow, Space, Enter, Escape, Tab, Backspace, Shift, Control, Alt or F1 to F12. Modifiers are keys here (a game holds Shift for nitro). */
+export function gameKey(name: string): GameKey {
+  const t = String(name ?? "").trim();
+  const p = t.toLowerCase();
+  const named: Record<string, [string, string, number, number]> = {
+    shift: ["Shift", "ShiftLeft", 16, 1], control: ["Control", "ControlLeft", 17, 1], ctrl: ["Control", "ControlLeft", 17, 1], alt: ["Alt", "AltLeft", 18, 1],
+    space: [" ", "Space", 32, 0], enter: ["Enter", "Enter", 13, 0], escape: ["Escape", "Escape", 27, 0], esc: ["Escape", "Escape", 27, 0], tab: ["Tab", "Tab", 9, 0], backspace: ["Backspace", "Backspace", 8, 0],
+    arrowup: ["ArrowUp", "ArrowUp", 38, 0], up: ["ArrowUp", "ArrowUp", 38, 0], arrowdown: ["ArrowDown", "ArrowDown", 40, 0], down: ["ArrowDown", "ArrowDown", 40, 0],
+    arrowleft: ["ArrowLeft", "ArrowLeft", 37, 0], left: ["ArrowLeft", "ArrowLeft", 37, 0], arrowright: ["ArrowRight", "ArrowRight", 39, 0], right: ["ArrowRight", "ArrowRight", 39, 0],
+  };
+  const n = named[p];
+  if (n) return { key: n[0], code: n[1], keyCode: n[2], location: n[3] };
+  if (/^[a-z]$/i.test(t)) return { key: t.toLowerCase(), code: "Key" + t.toUpperCase(), keyCode: t.toUpperCase().charCodeAt(0), location: 0 };
+  if (/^[0-9]$/.test(t)) return { key: t, code: "Digit" + t, keyCode: 48 + Number(t), location: 0 };
+  if (/^f([1-9]|1[0-2])$/i.test(t)) { const f = Number(t.slice(1)); return { key: "F" + f, code: "F" + f, keyCode: 111 + f, location: 0 }; }
+  throw new Error(`"${t}" is not a key name. Use a letter, a digit, Space, Enter, Escape, Tab, Backspace, Shift, Control, Alt, F1 to F12, or ArrowUp, ArrowDown, ArrowLeft, ArrowRight.`);
+}
+
+export type PlayRequest = {
+  action: "play";
+  actions: Record<string, string[]>;
+  observe: Record<string, string>;
+  rules: { when: string; probs: Record<string, number> }[];
+  probs: Record<string, number>;
+  duration_ms: number; tick_ms: number; frames: number; seed: number;
+};
+
+/**
+ * Checks a play policy the way a schema checks a model's structured output: every problem is listed
+ * with its path, nothing runs until the whole policy is valid, and probabilities are normalised.
+ * The policy: `actions` (name to the keys held while it is chosen), `probs` (the default distribution
+ * over actions), `rules` (first `when` that is true gives the distribution), `observe` (named
+ * expressions read from the app every tick, usable in `when`), and the run's timing.
+ */
+export function validatePlay(m: Record<string, unknown>): PlayRequest {
+  const errs: string[] = [];
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  const NAME = /^[A-Za-z_][\w-]{0,23}$/;
+  const actions: Record<string, string[]> = {};
+  if (!isObj(m.actions)) errs.push('actions: an object of action name to the keys held, e.g. {"throttle":["w"],"left":["w","a"],"coast":[]}');
+  else {
+    const names = Object.keys(m.actions);
+    if (!names.length || names.length > 10) errs.push("actions: 1 to 10 actions");
+    for (const n of names) {
+      const v = (m.actions as Record<string, unknown>)[n];
+      if (!NAME.test(n)) errs.push(`actions.${n}: a name is letters, digits, _ or -, up to 24 characters`);
+      if (!Array.isArray(v) || v.length > 4 || !v.every((k) => typeof k === "string" && k.length > 0 && k.length <= 20)) { errs.push(`actions.${n}: a list of up to 4 key names, e.g. ["w"], ["ArrowLeft","Shift"], or [] for no key`); continue; }
+      for (const k of v) { try { gameKey(k as string); } catch (e) { errs.push(`actions.${n}: ${(e as Error).message}`); } }
+      actions[n] = (v as string[]).slice();
+    }
+  }
+  const dist = (v: unknown, path: string): Record<string, number> => {
+    if (!isObj(v) || !Object.keys(v).length) { errs.push(`${path}: an object of action name to probability, e.g. {"throttle":0.8,"coast":0.2}`); return {}; }
+    const out: Record<string, number> = {}; let sum = 0;
+    for (const [k, p] of Object.entries(v)) {
+      if (!Object.prototype.hasOwnProperty.call(actions, k)) errs.push(`${path}.${k}: not one of the actions (${Object.keys(actions).join(", ") || "none declared"})`);
+      else if (typeof p !== "number" || !Number.isFinite(p) || p < 0) errs.push(`${path}.${k}: a number, 0 or more`);
+      else { out[k] = p; sum += p; }
+    }
+    if (Object.keys(out).length && sum <= 0) errs.push(`${path}: the probabilities add up to 0`);
+    const norm: Record<string, number> = {};
+    if (sum > 0) for (const k of Object.keys(out)) norm[k] = out[k] / sum;
+    return norm;
+  };
+  const probs = dist(m.probs, "probs");
+  const observe: Record<string, string> = {};
+  if (m.observe !== undefined) {
+    if (!isObj(m.observe) || Object.keys(m.observe).length > 10) errs.push('observe: up to 10 names to an expression read in the app every tick, e.g. {"speed":"window.game.speed"}');
+    else for (const [n, e] of Object.entries(m.observe)) {
+      if (!NAME.test(n) || n === "t" || n === "tick") errs.push(`observe.${n}: a name is letters, digits, _ or -, up to 24 characters (not t or tick)`);
+      else if (typeof e !== "string" || !e.trim() || e.length > 300) errs.push(`observe.${n}: an expression of up to 300 characters`);
+      else observe[n] = e;
+    }
+  }
+  const rules: { when: string; probs: Record<string, number> }[] = [];
+  if (m.rules !== undefined) {
+    if (!Array.isArray(m.rules) || m.rules.length > 12) errs.push('rules: up to 12 rules, each {"when": "speed < 20", "probs": {...}}');
+    else m.rules.forEach((ru, i) => {
+      if (!isObj(ru) || typeof ru.when !== "string" || !ru.when.trim() || ru.when.length > 300) { errs.push(`rules[${i}].when: an expression of up to 300 characters over the observe names, t (ms) and tick`); return; }
+      rules.push({ when: ru.when, probs: dist(ru.probs, `rules[${i}].probs`) });
+    });
+  }
+  const num = (v: unknown, def: number, lo: number, hi: number, path: string, int = false) => {
+    if (v === undefined) return def;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi || (int && !Number.isInteger(v))) { errs.push(`${path}: ${int ? "a whole number" : "a number"} from ${lo} to ${hi}`); return def; }
+    return v;
+  };
+  const duration_ms = num(m.duration_ms, 5000, 500, 20000, "duration_ms");
+  const tick_ms = num(m.tick_ms, 100, 30, 1000, "tick_ms");
+  const frames = num(m.frames, 2, 0, 4, "frames", true);
+  const seed = num(m.seed, 1, 0, 4294967295, "seed", true);
+  if (errs.length) throw Object.assign(new Error("the play policy does not match the schema; nothing ran:\n- " + errs.join("\n- ")), { code: "bad_policy" });
+  return { action: "play", actions, observe, rules, probs, duration_ms, tick_ms, frames, seed };
 }
 
 /** What the tree builder needs from the page. `refOf` gives a stable ref for an element with this role and name. */
@@ -475,10 +573,137 @@ function desktopBridgeMain(win: any, token: string) {
   }
   const delivered = (extra: any = {}) => ({ delivery: "delivered", ...extra, screen: tree(), desktop: describe() });
 
+  // The largest visible canvas of the focused app as a small JPEG. A WebGL canvas can only be read in
+  // the frame it was drawn in, so the copy is made inside an animation frame of the app's own window
+  // (after the app's render callback, before the browser clears the buffer); a hidden page that never
+  // paints falls back to reading it straight away after 300 ms.
+  function canvasShot(): Promise<any> {
+    const d = focusedDoc();
+    if (!d || typeof d.querySelectorAll !== "function") return Promise.resolve(null);
+    const w = d.defaultView;
+    const list = Array.from(d.querySelectorAll("canvas") as ArrayLike<any>).filter((c: any) => c.width * c.height >= 64 * 64 && !isHidden(c));
+    if (!list.length) return Promise.resolve(null);
+    const c: any = list.sort((a: any, b: any) => b.width * b.height - a.width * a.height)[0];
+    return new Promise((res) => {
+      let done = false;
+      const grab = () => {
+        if (done) return; done = true;
+        try {
+          const k = Math.min(1, 640 / c.width);
+          const o = d.createElement("canvas"); o.width = Math.max(1, Math.round(c.width * k)); o.height = Math.max(1, Math.round(c.height * k));
+          const g = o.getContext("2d");
+          g.drawImage(c, 0, 0, o.width, o.height);
+          // One colour everywhere is not a picture of the game: the page did not paint (the Preview is
+          // hidden or the window is off screen) or the canvas was cleared. Say so instead of sending it.
+          try {
+            const px = g.getImageData(0, 0, o.width, o.height).data;
+            let same = true;
+            for (let i = 0, step = Math.max(4, Math.floor(px.length / 256 / 4) * 4); i < px.length && same; i += step) same = px[i] === px[0] && px[i + 1] === px[1] && px[i + 2] === px[2];
+            if (same) { res({ error: "the canvas was one flat colour when read: the page is not painting (keep the Preview tab open and on screen) or the game drew nothing yet", width: c.width, height: c.height }); return; }
+          } catch { /* unreadable pixels: send the picture as it is */ }
+          res({ image: o.toDataURL("image/jpeg", 0.6), width: c.width, height: c.height });
+        } catch (e: any) { res({ error: "the canvas could not be read: " + String(e && e.message || e) }); }
+      };
+      try { w.requestAnimationFrame(grab); } catch { grab(); }
+      win.setTimeout(grab, 300);
+    });
+  }
+
+  /** Runs a validated play policy against the focused app: read, decide by the policy's probabilities, hold keys, repeat. */
+  async function play(r: any) {
+    const d = focusedDoc() || topDoc;
+    const w = d.defaultView;
+    const target = () => (d.activeElement && d.activeElement !== d.documentElement ? d.activeElement : d.body) || d.body;
+    const names = Object.keys(r.observe);
+    const errors: Record<string, string> = {};
+    const obsFns: Record<string, any> = {};
+    for (const n of names) { try { obsFns[n] = new w.Function("return (" + r.observe[n] + ");"); } catch (e: any) { errors["observe." + n] = String(e && e.message || e); } }
+    const ruleFns = r.rules.map((ru: any, i: number) => { try { return new w.Function(...names, "t", "tick", "return !!(" + ru.when + ");"); } catch (e: any) { errors["rules[" + i + "].when"] = String(e && e.message || e); return null; } });
+    // A seeded generator, so the same seed replays the same choices.
+    let s = (r.seed >>> 0) || 1;
+    const rand = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const pick = (probs: Record<string, number>) => { let x = rand(), last = ""; for (const a of Object.keys(probs)) { last = a; x -= probs[a]; if (x < 0) return a; } return last; };
+    const held = new Map<string, any>();
+    const send = (type: string, k: any) => target().dispatchEvent(new w.KeyboardEvent(type, { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, location: k.location, bubbles: true, cancelable: true, composed: true, shiftKey: held.has("ShiftLeft"), ctrlKey: held.has("ControlLeft"), altKey: held.has("AltLeft") }));
+    const hold = (keys: string[]) => {
+      const want = new Map<string, any>(keys.map((n) => { const k = (gameKey as any)(n); return [k.code, k]; }));
+      for (const [code, k] of Array.from(held)) if (!want.has(code)) { held.delete(code); send("keyup", k); }
+      for (const [code, k] of Array.from(want)) if (!held.has(code)) { held.set(code, k); send("keydown", k); }
+    };
+    const observeNow = () => {
+      const o: Record<string, any> = {};
+      for (const n of names) {
+        const f = obsFns[n];
+        if (!f) { o[n] = null; continue; }
+        try {
+          const v = f();
+          o[n] = typeof v === "number" ? Math.round(v * 1000) / 1000 : v === undefined ? null : typeof v === "object" && v !== null ? JSON.parse(JSON.stringify(v)) : v;
+        } catch (e: any) { o[n] = null; if (!errors["observe." + n]) errors["observe." + n] = String(e && e.message || e); }
+      }
+      return o;
+    };
+    // Frames the page actually painted while playing: a hidden page paints none, and a game on
+    // requestAnimationFrame then does not advance whatever keys are held.
+    let painted = 0, painting = true;
+    const paintLoop = () => { painted++; if (painting) { try { w.requestAnimationFrame(paintLoop); } catch { /* no rAF */ } } };
+    try { w.requestAnimationFrame(paintLoop); } catch { painting = false; }
+    const t0 = win.performance.now();
+    const counts: Record<string, number> = {};
+    const ruleHits: number[] = r.rules.map(() => 0);
+    let defaultHits = 0, tick = 0, nextSample = 0, lastAction = "";
+    const segments: any[] = [], samples: any[] = [], frames: any[] = [];
+    const frameAt: number[] = [];
+    for (let i = 1; i <= r.frames; i++) frameAt.push(Math.round((r.duration_ms * i) / (r.frames + 1)));
+    const sampleEvery = Math.max(r.tick_ms, Math.round(r.duration_ms / 10));
+    try {
+      for (;;) {
+        const t = Math.round(win.performance.now() - t0);
+        if (t >= r.duration_ms) break;
+        const o = observeNow();
+        let probs = r.probs, which = -1;
+        for (let i = 0; i < ruleFns.length; i++) {
+          const f = ruleFns[i];
+          if (!f) continue;
+          let ok = false;
+          try { ok = f(...names.map((n) => o[n]), t, tick); } catch (e: any) { if (!errors["rules[" + i + "].when"]) errors["rules[" + i + "].when"] = String(e && e.message || e); }
+          if (ok) { probs = r.rules[i].probs; which = i; break; }
+        }
+        if (which < 0) defaultHits++; else ruleHits[which]++;
+        const a = pick(probs);
+        counts[a] = (counts[a] || 0) + 1;
+        hold(r.actions[a]);
+        if (a !== lastAction) { if (segments.length < 80) segments.push({ at_ms: t, action: a, by: which < 0 ? "probs" : "rules[" + which + "]" }); lastAction = a; }
+        if (t >= nextSample && samples.length < 12) { samples.push({ t_ms: t, ...o }); nextSample = t + sampleEvery; }
+        if (frameAt.length && t >= frameAt[0]) { frameAt.shift(); const f = await canvasShot(); if (f) frames.push({ t_ms: t, ...f }); }
+        tick++;
+        await sleep(r.tick_ms);
+      }
+    } finally { hold([]); }
+    const after = r.frames > 0 ? await canvasShot() : null;
+    if (after) frames.push({ t_ms: Math.round(win.performance.now() - t0), ...after });
+    painting = false;
+    const ran = Math.round(win.performance.now() - t0);
+    const fps = Math.round((painted * 1000) / Math.max(1, ran));
+    const warning = typeof w.requestAnimationFrame === "function" && fps < 10
+      ? `the page painted only ${painted} frames in ${ran} ms (${fps} per second): it is hidden or off screen, so a game that runs on requestAnimationFrame barely advanced. Keep the Preview tab open and on screen, then play again.`
+      : undefined;
+    return {
+      ticks: tick, duration_ms: ran, painted_frames: painted, ...(warning ? { warning } : {}), counts,
+      rule_hits: { probs: defaultHits, rules: ruleHits }, segments, samples, final: observeNow(),
+      ...(Object.keys(errors).length ? { errors } : {}),
+      frames, desktop: describe(),
+    };
+  }
+
   async function act(r: any) {
     const h = host();
     switch (r.action) {
-      case "screen": return { screen: tree(), desktop: describe(), windows: h.windows.list() };
+      case "screen": {
+        const out: any = { screen: tree(), desktop: describe(), windows: h.windows.list() };
+        if (r.image) { const f = await canvasShot(); out.frames = f ? [f] : []; }
+        return out;
+      }
+      case "play": return play(r);
       case "click": click(resolve(r.ref), r.ref, r.button === "right", r.count); break;
       case "type": { const value = type(resolve(r.ref), r.ref, r.text, r.submit); await settle(); return delivered({ value }); }
       case "key": { const out = key(r.keys); await settle(); return delivered(out); }
@@ -531,6 +756,8 @@ function desktopBridgeMain(win: any, token: string) {
 export function desktopBridgeScript(): string {
   return `(function(){
 var parseKeyCombo=${parseKeyCombo.toString()};
+var gameKey=${gameKey.toString()};
+var validatePlay=${validatePlay.toString()};
 var routeMessage=${routeMessage.toString()};
 var buildTree=${buildTree.toString()};
 var tag=document.currentScript;
