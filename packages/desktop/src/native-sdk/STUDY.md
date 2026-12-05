@@ -1,0 +1,84 @@
+# Native SDK: study note for the simulator stand-ins
+
+Source: the official docs at https://native-sdk.dev (read through `https://native-sdk.dev/llms.txt`, pages dated up to 2026-11-03). Nothing here comes from the SDK's source code or binaries, which are not available to us. Where the docs are silent, this note says "undocumented" and the stand-in is marked as an approximation. This is the same method used for Electron and Tauri: study the documented contract first, then build an honest stand-in.
+
+## 1. What a Native SDK app is
+
+A Native SDK app is one loop (https://native-sdk.dev/docs/app-model):
+
+- **Model**: plain data holding all state.
+- **Msg**: a tagged union of everything that can happen.
+- **update(model, msg)**: the only place state changes. Pure and synchronous.
+- **View**: a Native markup file (`src/app.native`) that derives the UI from the model. Markup cannot mutate state; `{count}` reads, `on-press="increment"` names a Msg arm (the arm's `kind`).
+
+The runtime owns windows, rendering, input dispatch, timers, accessibility and hot reload. After each `update` it derives the view from the committed model and renders the changes. A returned `update` error is caught and recorded in a bounded error ring (`dispatch_errors=` in automation snapshots) and the app keeps running. Widget identity is structural (sibling index, or `key` / `global-key`), so carets, scroll offsets and focus survive rebuilds. "The source wins": retained widget state survives until the model asserts a different value.
+
+### The two app shapes
+
+**Shape A: web frontend in a webview** (https://native-sdk.dev/docs/frontend). `native init my_app --frontend <next|vite|react|svelte|vue>`. The app is an ordinary web app (React + Vite etc.) shown in a system WebView (or bundled Chromium on macOS). It talks to the native side through the bridge (below). The dev server URL is passed in `NATIVE_SDK_FRONTEND_URL`; production assets are served from `zero://app`. Native-rendered apps have no bridge.
+
+**Shape B: TypeScript core + Native markup** (https://native-sdk.dev/docs/typescript, `native init my_app`). Three files:
+
+- `app.json` manifest (https://native-sdk.dev/docs/app-zon): `id`, `name`, `display_name`, `version`, `platforms`, `permissions`, `capabilities`, `shell.windows[]` (label, title, width, height, views), `security`, `web_engine`, `commands`, `shortcuts`, `menus`, `theme` (`house` or `geist`), `theme_accent`, `bridge`/`builtin_bridge` policy for web content. `app.zon` is the same data in Zig syntax.
+- `src/core.ts`: exports `Model`, `Msg`, `initialModel()`, `update(model, msg): Model | [Model, Cmd<Msg>]`, optional `subscriptions(model): Sub<Msg>`, and "exported helpers taking exactly one `Model` parameter" which become derived bindings (`{total}`, array-returning ones drive `for each`). Optional entry points: `themeState(model)`/`themePack(model)`, `statusItem(s)(model)`, `windows(model)`, `commandMsg(name)`, `keyMsg`, `pinchMsg`, `dropMsg`, `viewUnbound = [...] as const` (lint list only). Imports `Cmd`, `Sub`, `utf8Bytes`, `asciiBytes` from `@native-sdk/core`, and `TextInputEvent` helpers from `@native-sdk/core/text`. The core is compiled to native code (a restricted TS subset: no regex, JSON, Promises, Map/Set, `string` text is bytes). Under `native dev --core` it runs under Node with a virtual host and virtual clock.
+- `src/app.native`: the view.
+
+The loop under Node (`native dev --core`) is exactly what the browser stand-in re-implements: dispatch Msg, `update`, interpret `Cmd` data after commit, diff `Sub` data by key.
+
+## 2. The bridge (shape A) https://native-sdk.dev/docs/bridge , https://native-sdk.dev/docs/bridge/builtin-commands
+
+Global: `window.zero`. Generic call: `await window.zero.invoke(command, payload)` with JSON in and out. Limits: message 16 KiB, response 16 KiB, handler result 12 KiB, request id 64 bytes, command name 128 bytes with no `/` or spaces. A failed call rejects with an error carrying `code`: `invalid_request`, `unknown_command`, `permission_denied`, `handler_failed`, `payload_too_large`, `internal_error`. App-defined handlers are registered natively (Zig), for example `native.ping`; the page cannot define them.
+
+Helper namespaces exist when `js_window_api` is true: `zero.commands.invoke(name)` / `.list()`, `zero.platform.supports(feature)`, `zero.windows.{create,list,focus,close}`, `zero.views.*`, `zero.webviews.*`, `zero.os.{openUrl,showNotification,revealPath,addRecentDocument,clearRecentDocuments}`, `zero.clipboard.{readText,writeText,read,write}`, `zero.credentials.{set,get,delete}`. Dialogs are only shown through `invoke`. Events: `zero.on(name, cb)` for `"shortcut"` (detail: `id`, `command`, `key`, `windowId`, `modifiers`), `"drop:files"`, `"app:activate"`, `"app:deactivate"`.
+
+Built-in command names and permission (all under the `native-sdk.` prefix): `command.invoke`/`command.list` (`command`), `platform.supports` (`window`), `window.list|create|focus|close` (`window`), `view.create|list|update|setFrame|setVisible|focus|focusNext|focusPrevious|close` (`view`), `webview.create|list|setFrame|navigate|setZoom|setLayer|close` (`window`), `dialog.openFile|saveFile|showMessage` (`dialog`), `os.openUrl` (`network`, also needs `security.navigation.external_links` to allow the URL), `os.showNotification` (`notifications`), `os.revealPath|addRecentDocument|clearRecentDocuments` (`filesystem`), `clipboard.readText|writeText|read|write` (`clipboard`), `credentials.set|get|delete` (`credentials`).
+
+Permission model: `permissions` in the manifest are runtime grants; each command also has an origin list (`zero://app`). Dialog, OS, clipboard and credential commands are **always default-deny**: they need an explicit `builtin_bridge` policy that lists the command. Child webviews do not get `window.zero` unless created with `bridge: true`.
+
+Documented payloads: `dialog.openFile {title, defaultPath, filters:[{name, extensions}], allowMultiple, allowDirectories}` returns `OpenDialogResult` with `count` and `paths`; `dialog.saveFile {title, defaultPath, defaultName, filters}` returns an optional path; `dialog.showMessage {style: info|warning|critical, title, message, informativeText, primaryButton (default "OK"), secondaryButton, tertiaryButton}` returns one of `primary|secondary|tertiary`; `os.showNotification {id, title, subtitle, body, actionLabel, actionCommand}`; `clipboard.write {mimeType, data}` / `read {mimeType}` returns `{mimeType, data}` (`text/plain` everywhere; `text/html`, `text/rtf`, `application/rtf` on some hosts); `credentials.* {service, account, secret}` where `get` returns `null` when missing; `windows.create {label, title, width, height, url?, titlebar?, transparent?, alwaysOnTop?, clickThrough?, activateOnShow?}`.
+
+Undocumented (our approximation, labelled in the code): the exact JSON shape of a window object beyond `id`/`label`/`title`/`hidden`; that `showMessage` returns the bare string rather than an object; the `drop:files` event detail; the exact `platform.supports` feature list beyond the names that appear in the docs.
+
+Not exposed to web content by any documented command: file system access (use native `Cmd.readFile` in a core), menus and tray (manifest/native only; a tray item or menu item dispatches a command), global shortcuts (`Sub.globalShortcut`, cores only). Shortcuts and menus declared in the manifest reach web content as the `shortcut` event and as command events.
+
+## 3. Native markup grammar https://native-sdk.dev/docs/native-ui
+
+HTML-like, one view root per file. Comments `<!-- -->`. Attributes: a literal, or exactly one `{expression}` (boolean attributes may appear bare: `line-numbers`, `editable`, `controls`, `muted`). Text content interpolates any number of `{expr}`.
+
+**Elements** (see the Components index https://native-sdk.dev/docs/components): flex containers `row`, `column`; overlay containers `stack`, `panel`, `card` (children layer; `gap` is an error); `scroll`; `list`/`list-item`; `grid` (`columns`); row-like containers `tabs`, `toggle-group`, `button-group`, `radio-group`, `breadcrumb`, `pagination`; `table > table-row > table-cell` (also `data-grid`); `dropdown-menu`/`menu-item`/`menu-surface`/`popover`; `context-menu` child of a pressable element; `accordion` (header from `text`, children while `selected`); `alert` (title from `text`), `bubble` (+ `reactions`); modal `dialog`, `drawer`, `sheet`; `resizable`; `split` (two panes, `value` fraction, `on-resize`); `tree` (rows with `role="treeitem"`, `tree-level`, `expanded`); text leaves `text`, `badge`, `tooltip` (`anchor`, `tooltip-delay`), `span` runs inside `text` (`weight`, `mono`, `italic`, `scale`, `underline`, `foreground`); controls `button`, `toggle-button`, `toggle`, `switch`, `checkbox`, `radio`, `slider`, `progress`, `select`, `combobox`, `segmented-control`, `avatar`; text entry `text-field`, `input`, `search-field`, `textarea`, `input-group` (+ `input-group-actions`); `status-bar`; `separator`, `spacer`; `skeleton`, `spinner`; `icon` (`name`, 49 built-in names, `app:<name>`, or a binding); `markdown`, `code` (language, line-numbers, wrap, added/removed lines), `chart > series`, `stepper > step`, `timeline > timeline-item`, `image`, `video`, `media-surface`, `terminal`.
+
+**Attributes**: layout `gap padding grow width height min-width max-width main cross columns` (`main`/`cross` = start|center|end|stretch); text `wrap overflow(ellipsis|clip) text-alignment size(default|sm|lg|icon|heading|display)`; state `variant(default|primary|secondary|outline|ghost|destructive) size disabled checked selected expanded autofocus label role key global-key`; tokens `background foreground accent accent-foreground border-color focus-ring radius` (names only, validated); `icon icon-placement`; `anchor anchor-alignment anchor-offset`; `placeholder text value`.
+
+**Structure**: `<if test="{expr}">` with optional sibling `<else>` (no else-if); `<for each="path" as="x" key="field">` with an optional sibling `<else>` for the empty case; `<template name args="a b=default">`, `<use template="name" a="...">children</use>` with one `<slot/>`, `on-press` on `<use>` forwards to the expanded root; `<import src="relative.native"/>` at the top (templates only, no cycles).
+
+**Expressions**: path, literals (numbers, `'single quoted'` strings, `true`/`false`), arithmetic `+ - * /` (division is float, divide by zero is a loud error), comparison `== != < <= > >=` (ordering numbers only), `and`/`or`/`not` (booleans only), `++` (join as display text). 17 built-in functions: `fixed thousands percent date time datetime upper lower trim min max abs round floor ceil plural pad`. No user functions, effects or `now()`. Limits: 256 bytes, 64 terms, 16 nesting levels. Exported single-model helpers are zero-argument bindings. (The stand-in additionally accepts `?:`, `!`, `&&`, `||`, `===`, `!==` as a convenience and logs nothing for them; real `native check` would reject them.)
+
+**Messages**: `on-press`, `on-toggle`, `on-change`, `on-submit` name a Msg arm, optionally with one payload: `toggle:{t.id}`. `on-input` names an arm carrying the runtime's `TextInputEvent` (a 13-arm union: `insert_text`, `delete_*`, `clear`, `move_caret`, `set_selection`, `set_composition`, `commit_composition`, `cancel_composition`; exact field names are undocumented in the pages we have). `on-scroll` carries `ScrollState` (`offsetX offsetY velocityX velocityY viewportExtentX viewportExtentY contentExtentX contentExtentY`). `on-resize` carries the first-pane fraction (number). `slider on-change` with a one-number arm receives the applied fraction. `on-dismiss` on dialog/drawer/sheet/dropdown-menu on Escape or click outside (the model closes it). Also `on-hold`, `on-double-press`, `on-drag`, `on-hover-enter/leave`, `on-reach-end`, `on-link`.
+
+`update` arms with a payload: the markup gives one payload value and the arm decides the field name; the runtime does not need to know it. The browser stand-in cannot read the TS type, so it builds the Msg with the field name taken from `coreSource` / `msgFields` when supplied, and otherwise with a Proxy that returns the payload for any field read (documented limitation).
+
+## 4. Effects and subscriptions
+
+`Cmd` data (returned beside the model): `none`, `now(arm)`, `delay(key, ms, arm)`, `batch([...])`, `cancel(key)`, file effects `readFile writeFile appendFile statFile deleteFile readFileStream writeFileStream`, `fetch(spec, {key, ok, err})` (+ `line` streaming), `clipboardWrite/Read`, `showNotification`, `openExternalUrl`, `revealPath`, `credentials.*`, `keyboard.sendChord/accessStatus`, `formatLocalTime(ts, style, route)`, `spawn`, audio (`audioPlay` and friends, capture), `showWindow/hideWindow/quitApp`, `setDockPresence`, `launchAtLoginStatus/setLaunchAtLogin`, `imageLoad/Cancel/Unregister`, `channelOpen/Close`, `persist()`, `store.*`, `db.query/exec`, `host(name, ...args)` / `request(name, payload, {key, ok, err})` for app-defined host commands, plus generated typed service clients. Results come back as ordinary Msgs; the route is `{ key?, ok, err }` arm names (string literals).
+
+`Sub` data from `subscriptions(model)`: `Sub.none`, `Sub.timer(key, ms, arm)`, `Sub.batch([...])`, `Sub.globalShortcut(id, binding, arm)`. After every commit the host diffs the set by key: new key or changed interval arms a timer, missing key cancels it. `Cmd.delay` with a live key re-arms it (debounce).
+
+## 5. Design tokens https://native-sdk.dev/docs/theming
+
+Packs: `house` (default) and `geist` (cool neutrals, 6px control corners, 32/40/48 control ladder). Color token names: `background surface surface_subtle surface_pressed text text_muted syntax_plain syntax_comment syntax_keyword syntax_literal syntax_function syntax_property syntax_constant border accent accent_text destructive destructive_text success success_text warning warning_text info info_text focus_ring shadow scrim disabled`. Radius: `sm md lg xl none`. Groups: colors, controls, states, metrics, typography (`body label title button heading display` rungs), radius, stroke, spacing, shadow, blur, motion, scroll, layer. `ThemeState {pack?, colorScheme?: light|dark|system, accent?: #rrggbb, highContrast?, reduceMotion?}` from an exported `themeState(model)`. The numeric values of the `house` pack are not published; the stand-in uses its own values with the documented names and structure.
+
+## 6. Automation snapshot https://native-sdk.dev/docs/automation
+
+A running app publishes `snapshot.txt`: header tokens (`ready=true`, `markup_watch=armed|off`, `dispatch_errors=N`, `gpu_nonblank=true`), the window list (`window @w{id} "{title}" focused={bool}`), and one line per widget with id, role, accessible name, bounds and state, matched by regex such as `role=button name="Reset"`. An explicit `label=` replaces the visible text as the accessible name. Commands: `widget-action <view> <id> press`, `widget-click`, `menu-command`, `shortcut`, `screenshot`. The stand-in's text dump follows the `key=value` token style; it is "in the spirit of" the format, not byte-compatible.
+
+## 7. What cannot be simulated in a browser
+
+- **Zig cores** (`src/main.zig`, `native_sdk.UiApp`): compiled native code, no JS. Cannot run. Only TypeScript cores (which also run under Node) are supported.
+- **The renderer**: Native SDK draws with its own GPU/CPU renderer into a `gpu_surface` (Metal, Direct2D, CPU reference). The stand-in draws DOM with our own CSS from the documented tokens. Pixel parity, fonts (the SDK bundles the Geist typeface; we use system font stacks per OS), text shaping, IME, native scrolling physics, rubber-banding and animations are not reproduced.
+- **Native controls and surfaces** (`native-sdk.view.*`: toolbar, sidebar, titlebar accessory, native buttons; `gpu_surface`, `media-surface`, `terminal`): not drawn. They are reported as unavailable or rendered as a labelled placeholder.
+- **Real windows**: a core's window is the simulated desktop window (title, size from the manifest). Model-declared secondary windows (`windows(model)`), menu-bar `statusItem`, dock presence, launch at login, file associations and URL schemes are not simulated and are reported when the core exports them.
+- **Hardware and OS services**: audio playback/capture, spectrum, microphone, keyboard chord injection, global shortcuts outside the page, system credential store (the stand-in keeps credentials in memory only), record store, SQLite, TS services (carrier processes), spawn.
+- **Persistence and recording** (`Cmd.persist`, session record and replay) are not provided.
+- **Code that is not our contract**: compile-time checks (`native check`, subset rules) do not run. A core that would fail the subset still runs here.
+
+Everything the stand-in does answer is recorded through the desktop host as `simulated: true` entries (kinds `native-sdk.*`).

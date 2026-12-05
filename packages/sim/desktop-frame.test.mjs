@@ -203,3 +203,51 @@ test("package.json exports and packs the two files", () => {
   assert.deepEqual(pkg.exports["./desktop-frame.mjs"], { types: "./desktop-frame.d.mts", default: "./desktop-frame.mjs" });
   assert.ok(pkg.files.includes("desktop-frame.mjs") && pkg.files.includes("desktop-frame.d.mts"));
 });
+
+// ---- the system layer: shell slots, the shared look of the system apps, wallpapers, app icons ----
+
+test("the desktop has the slots the system layer fills, and the clock is a button", () => {
+  for (const os of OSES) {
+    const f = renderDesktop({ os });
+    for (const p of ["sys-icons", "sys-full", "sys-flyouts", "sys-lock", "sys-screen", "start", "panel", "bar"]) assert.ok(f.html.includes(`data-part="${p}"`), `${os} ${p}`);
+    assert.match(f.html, /<button type="button" class="sd-clock" data-part="clock" aria-label="Date and time">/);
+  }
+});
+
+test("the stylesheet skins every shell surface and the shared system-app look, per OS", () => {
+  const { css } = renderDesktop();
+  for (const c of ["sd-sys-btn", "sd-sys-input", "sd-sys-list", "sd-sys-sidebar", "sd-sys-toolbar", "sd-sys-app"]) assert.ok(css.includes(`.${c}`), `.${c}`);
+  for (const c of ["sd-sys-start", "sd-sys-qs", "sd-sys-calfly", "sd-sys-cc", "sd-sys-launchpad", "sd-sys-overview", "sd-sys-sysm", "sd-sys-dicon", "sd-sys-tile", "sd-sys-slider", "sd-sys-day", "sd-sys-notif", "sd-sys-lock"]) assert.ok(css.includes(`.${c}`), `.${c}`);
+  assert.match(css, /\[data-os="windows"\] \.sd-sys-start \{/);
+  assert.match(css, /\[data-os="mac"\] \.sd-sys-launchpad \{/);
+  assert.match(css, /\[data-os="linux"\] \.sd-sys-overview \{/);
+  assert.ok(css.includes("backdrop-filter"), "translucent panels");
+  assert.match(css, /@supports not \(backdrop-filter:blur\(1px\)\)/, "solid fallback");
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /\.sd-sys-slider::-webkit-slider-thumb/);
+  assert.ok(css.includes(".sd-sys-app {"), "the app root has its own background and colour");
+  assert.ok(!/@(win|mac|lin|dark|all|root)\b/.test(css), "no unexpanded tokens");
+  for (const k of ["flyout", "tile", "tileHover", "hair", "ov", "foot"]) for (const os of OSES) for (const m of ["light", "dark"]) assert.ok(DESKTOP_SKINS[os].colors[m][k], `${os} ${m} ${k}`);
+});
+
+test("every built-in wallpaper has its own artwork and dark mode dims it", async () => {
+  const frame = await import("./desktop-frame.mjs");
+  const { css } = renderDesktop();
+  assert.equal(frame.WALLPAPER_IDS[0], "default");
+  assert.ok(frame.WALLPAPER_IDS.length >= 6);
+  for (const id of frame.WALLPAPER_IDS.filter((x) => x !== "default")) assert.ok(css.includes(`[data-wallpaper="${id}"] .sd-wallpaper{background:`), id);
+  assert.ok(!css.includes("url("), "no image files: shapes and gradients only");
+  assert.match(css, /\[data-dark="true"\]\[data-wallpaper\]:not\(\[data-wallpaper="default"\]\) \.sd-wallpaper\{filter:brightness/);
+});
+
+test("system apps get an icon tile in the taskbar item and the window title bar", () => {
+  const icon = '<svg viewBox="0 0 24 24"><path d="M1 1"/></svg>';
+  const t = desktopChrome.taskbarItemHtml({ os: "mac", id: "sys-files", title: "Files", focused: false, minimized: false, icon, appId: "files" });
+  assert.match(t, /data-app-id="files"/);
+  assert.match(t, /<span class="sd-taskbar-icon sd-sys-icon" aria-hidden="true"><svg/);
+  const plain = desktopChrome.taskbarItemHtml({ os: "mac", id: "main", title: "Notes", focused: false, minimized: false });
+  assert.ok(!plain.includes("data-app-id") && plain.includes("sd-taskbar-icon\" aria-hidden=\"true\" style=\"--sd-hue"));
+  const w = desktopChrome.windowHtml({ os: "windows", id: "sys-files", title: "Files", focused: true, maximized: false, icon });
+  assert.match(w, /class="sd-window-icon sd-sys-win-icon" aria-hidden="true"><svg/);
+  assert.ok(!desktopChrome.taskbarItemHtml({ os: "mac", id: "x", title: "T", focused: false, minimized: false, icon: undefined }).includes("sd-sys-icon"));
+});

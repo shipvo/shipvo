@@ -31,7 +31,7 @@ export function hostOf(win?: Window): DesktopHost {
   rootEl.style.position = "fixed"; rootEl.style.left = "0"; rootEl.style.top = "0"; rootEl.style.right = "0"; rootEl.style.bottom = "0";
   rootEl.style.pointerEvents = "none"; rootEl.style.zIndex = "2147483000";
   (doc.body ?? doc.documentElement).appendChild(rootEl);
-  const host = createDesktopHost({ root: rootEl, os: cfg.os ?? guessOs(w), dark: cfg.dark ?? false, app: cfg.app ?? "App" });
+  const host = createDesktopHost({ root: rootEl, os: cfg.os ?? guessOs(w), dark: cfg.dark ?? false, app: cfg.app ?? "App", system: false });
   try { (w as unknown as Anything)[HOST_KEY] = host; (w as unknown as Anything)[PRIVATE_KEY] = true; } catch { /* frozen window: the host is made again next time */ }
   return host;
 }
@@ -85,6 +85,7 @@ export function createClient(win?: Window): DesktopClient {
     log: () => host().log(), clearLog: () => host().clearLog(), record: (k, d) => host().record(k, d),
     on: ((e: never, cb: never) => host().on(e, cb)) as DesktopHost["on"],
     describe: () => host().describe(), refresh: () => host().refresh(),
+    get system() { return host().system; },
     get appRunning() { return host().appRunning; }, setAppRunning: (on: boolean) => host().setAppRunning(on),
     window: mine,
   };

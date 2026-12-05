@@ -4,8 +4,10 @@
 import { NODE_PLATFORM } from "../types.ts";
 import type {
   CloseHandler, CreateDesktopHostOptions, DesktopChrome, DesktopHost, DesktopOS, DesktopPatch, DesktopState, DirEntry, HostEventMap, LogEntry,
-  MenuItem, NotificationInfo, TrayEvent, TrayEventName, TrayInfo, WindowAction, WindowBounds, WindowInfo, WindowOptions,
+  MenuItem, NotificationInfo, SystemWindowOptions, TrayEvent, TrayEventName, TrayInfo, WindowAction, WindowBounds, WindowInfo, WindowOptions,
 } from "../types.ts";
+import { installSystemLayer } from "../system/index.ts";
+import type { SystemHooks } from "../system/index.ts";
 import { eventKey, matchesEvent, parseAccelerator, canonicalAccelerator } from "./accel.ts";
 import { defaultChrome } from "./default-chrome.ts";
 import { fileDialog, messageBox } from "./dialogs.ts";
@@ -34,6 +36,8 @@ type Win = {
   el: HTMLElement; content: HTMLElement; frame: HTMLIFrameElement;
   mq: { want: string; cbs: Set<(e: unknown) => void>; last: boolean; query: string }[];
   zoom: number; closeHandlers: Set<CloseHandler>;
+  /** A system app's window: its content is a DOM element the app draws, not the app's iframe. */
+  system?: { appId: string; icon: string; dispose?: () => void };
 };
 
 const OSES: DesktopOS[] = ["windows", "mac", "linux"];
@@ -110,6 +114,8 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   let counter = 0;
   let appRunning = true;
   const bound = new WeakSet<object>();
+  /** Set once the system layer is installed (end of this function). */
+  let sysHooks: SystemHooks | null = null;
   const taskEls = new Map<string, HTMLElement>();
 
   // The application menu. An app that never sets one gets the default menu; setApplicationMenu(null) means no menu.
@@ -144,7 +150,9 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   const infoOf = (w: Win): WindowInfo => ({
     id: w.id, title: w.title, x: w.x, y: w.y, width: w.width, height: w.height, focused: focusedId === w.id, minimized: w.minimized,
     maximized: w.maximized, fullscreen: w.fullscreen, visible: w.visible, url: w.url,
+    ...(w.system ? { system: true, appId: w.system.appId } : {}),
   });
+  const appWindowCount = () => { let n = 0; for (const w of wins.values()) if (!w.system) n++; return n; };
   function emitWin(action: WindowAction, w: Win, extra: Record<string, unknown> = {}) {
     if (action !== "blur") record(`window.${action}`, { id: w.id, ...extra });
     emit("window", { action, id: w.id, info: infoOf(w) });
@@ -152,7 +160,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   const need = (id: string): Win => { const w = wins.get(id); if (!w) throw new Error(`No window with id "${id}"`); return w; };
 
   function chromeHtml(w: Win): string {
-    return chrome.windowHtml({ os: state.os, id: w.id, title: w.title, focused: focusedId === w.id, maximized: w.maximized, frameless: w.frameless, menu: effectiveMenu(w) });
+    return chrome.windowHtml({ os: state.os, id: w.id, title: w.title, focused: focusedId === w.id, maximized: w.maximized, frameless: w.frameless, menu: effectiveMenu(w), icon: w.system?.icon });
   }
 
   function closestPart(node: Node | null, name: string, stop?: Node): HTMLElement | null {
@@ -314,35 +322,43 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     focusedId = null; syncAll();
   }
 
-  function create(o: WindowOptions = {}): WindowInfo {
+  function create(o: WindowOptions = {}, sys?: SystemWindowOptions): WindowInfo {
     let id = o.id;
-    if (!id) id = counter === 0 && !wins.has("main") ? "main" : `window-${counter + 1}`;
+    if (!id) id = counter === 0 && !wins.has("main") && !sys ? "main" : `window-${counter + 1}`;
     if (wins.has(id)) throw new Error(`A window with id "${id}" already exists`);
-    counter++;
-    const a = area(); const n = wins.size;
+    if (!sys) counter++;
+    const a = area(); const n = appWindowCount() + (sys ? 1 : 0);
     const width = Math.min(o.width ?? 800, Math.max(200, a.width)); const height = Math.min(o.height ?? 600, Math.max(150, a.height));
     const x = o.x ?? Math.min(40 + 30 * (n % 8), Math.max(0, a.width - width)); const y = o.y ?? Math.min(30 + 30 * (n % 8), Math.max(0, a.height - height));
     const parent = o.modal ? (o.parent ?? focusedId ?? undefined) : o.parent;
     const w: Win = {
-      id, title: o.title ?? app, titleExplicit: o.title !== undefined, url: o.url ?? appUrl,
+      id, title: o.title ?? app, titleExplicit: o.title !== undefined || !!sys, url: sys ? `system:${sys.appId}` : o.url ?? appUrl,
       x, y, width, height, minWidth: o.minWidth ?? 200, minHeight: o.minHeight ?? 120,
       resizable: o.resizable !== false, frameless: !!o.frameless, modal: !!o.modal, parent,
       visible: o.show !== false, minimized: false, maximized: false, fullscreen: false, restoreBounds: null,
-      initial: { x, y, width, height }, zoom: 1, closeHandlers: new Set(), menu: undefined, el: null as unknown as HTMLElement, content: null as unknown as HTMLElement, frame: null as unknown as HTMLIFrameElement, mq: [],
+      initial: { x, y, width, height }, zoom: 1, closeHandlers: new Set(), menu: sys ? null : undefined, system: sys ? { appId: sys.appId, icon: sys.icon ?? "" } : undefined, el: null as unknown as HTMLElement, content: null as unknown as HTMLElement, frame: null as unknown as HTMLIFrameElement, mq: [],
     };
     const el = elementFromHtml(doc, chromeHtml(w)) ?? h(doc, "div", { "data-part": "window", class: "sd-window" }, [h(doc, "div", { "data-part": "window-content" })]);
     let content = el.querySelector(part("window-content")) as HTMLElement | null;
     if (!content) { content = h(doc, "div", { "data-part": "window-content" }); el.appendChild(content); }
-    const frame = h(doc, "iframe", { src: w.url, title: w.title, "data-part": "window-frame" }) as HTMLIFrameElement;
+    // A system window's content is a plain element the app draws into. It stands in for the frame so the rest of the host (drag, zoom, focus) needs no special case.
+    const frame = (sys
+      ? h(doc, "div", { "data-part": "system-content", "data-app-id": sys.appId, class: "sd-sys-app-root" })
+      : h(doc, "iframe", { src: w.url, title: w.title, "data-part": "window-frame" })) as HTMLIFrameElement;
     css(frame, { width: "100%", height: "100%", border: "0" });
+    if (sys) css(frame, { overflow: "hidden", position: "relative" });
     content.appendChild(frame);
     w.el = el; w.content = content; w.frame = frame;
     wins.set(id, w); order.push(id);
     windowsLayer().appendChild(el);
     bindChrome(w);
-    frame.addEventListener("load", () => onFrameLoad(w));
-    emitWin("create", w, { title: w.title, url: w.url });
+    if (!sys) frame.addEventListener("load", () => onFrameLoad(w));
+    emitWin("create", w, sys ? { title: w.title, system: sys.appId } : { title: w.title, url: w.url });
     if (w.visible) setFocus(w); else syncAll();
+    if (sys && w.system) {
+      try { const un = sys.mount(frame as unknown as HTMLElement); if (typeof un === "function") w.system.dispose = un; }
+      catch (e) { record("window.error", { id, message: String((e as Error)?.message ?? e) }); }
+    }
     return infoOf(w);
   }
 
@@ -358,6 +374,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
       if (!w.titleExplicit && d.title && d.title !== w.title) setTitle(w.id, d.title, false);
     } catch { /* cross-origin frame: no hooks */ }
     applyEnv(w, cw);
+    try { sysHooks?.frameLoaded(w.id, cw); } catch (e) { record("system.error", { where: "frameLoaded", message: String((e as Error)?.message ?? e) }); }
     record("window.load", { id: w.id, url: w.url });
   }
 
@@ -546,6 +563,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     for (const c of Array.from(wins.values())) if (c.parent === id) destroyWin(c.id);
     const last = infoOf(w);
     wins.delete(id); order = order.filter((i) => i !== id);
+    try { w.system?.dispose?.(); } catch (e) { record("window.error", { id, message: String((e as Error)?.message ?? e) }); }
     w.el.remove();
     taskEls.get(id)?.remove(); taskEls.delete(id);
     record("window.close", { id });
@@ -553,7 +571,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     if (wasFocused) { focusedId = null; const p = w.parent ? wins.get(w.parent) : undefined; if (p && p.visible && !p.minimized) setFocus(p); else focusNext(id); } else syncAll();
     emit("window", { action: "close", id, info: { ...last, focused: false } });
     renderAppItem();
-    if (wins.size === 0) { record("window.all-closed", { willQuit: state.os !== "mac" }); emit("window-all-closed", { willQuit: state.os !== "mac" }); }
+    if (!w.system && appWindowCount() === 0) { record("window.all-closed", { willQuit: state.os !== "mac" }); emit("window-all-closed", { willQuit: state.os !== "mac" }); }
   }
 
   const closing = new Set<string>();
@@ -576,7 +594,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   }
   const close = (id: string): Promise<boolean> => Promise.resolve(requestClose(id));
   function closeAll(): Promise<boolean> {
-    const ids = Array.from(wins.keys());
+    const ids = Array.from(wins.values()).filter((x) => !x.system).map((x) => x.id);
     const run = (from: number): boolean | Promise<boolean> => {
       for (let i = from; i < ids.length; i++) {
         if (!wins.has(ids[i])) continue;
@@ -592,7 +610,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     const w = need(id); w.closeHandlers.add(handler);
     return () => { w.closeHandlers.delete(handler); };
   }
-  const hasVisible = () => Array.from(wins.values()).some((w) => w.visible && !w.minimized);
+  const hasVisible = () => Array.from(wins.values()).some((w) => !w.system && w.visible && !w.minimized);
   function setZoom(id: string, factor: number) {
     const w = need(id); const z = Math.min(5, Math.max(0.25, Number(factor) || 1));
     w.zoom = z; try { w.frame.style.zoom = String(z); } catch { /* ignore */ }
@@ -602,7 +620,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   // The dock keeps an icon for a running mac app with no windows; clicking it is an "activate".
   let appItemEl: HTMLElement | null = null;
   function renderAppItem() {
-    const want = state.os === "mac" && appRunning && wins.size === 0;
+    const want = state.os === "mac" && appRunning && appWindowCount() === 0;
     if (!want) { appItemEl?.remove(); appItemEl = null; return; }
     const bar = barSlot();
     if (appItemEl && appItemEl.parentNode === bar) return;
@@ -611,7 +629,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     if (!el) return;
     el.setAttribute("data-app-item", "true");
     el.addEventListener("click", () => { record("window.activate", { hasVisibleWindows: false }); emit("activate", { hasVisibleWindows: false }); });
-    bar.appendChild(el); appItemEl = el;
+    addToBar(bar, el); appItemEl = el;
   }
   function setTitle(id: string, title: string, explicit = true) {
     const w = need(id); w.title = String(title); if (explicit) w.titleExplicit = true;
@@ -633,21 +651,29 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   }
 
   const windows = {
-    create,
-    list: (): WindowInfo[] => Array.from(wins.values()).map(infoOf),
+    create: (o: WindowOptions = {}): WindowInfo => create(o),
+    createSystem: (o: SystemWindowOptions): WindowInfo => create(o, o),
+    /** The app's own windows. `{ system: true }` adds the system apps' windows (Files, Settings...). */
+    list: (o?: { system?: boolean }): WindowInfo[] => Array.from(wins.values()).filter((w) => !w.system || o?.system === true).map(infoOf),
     get: (id: string): WindowInfo | null => { const w = wins.get(id); return w ? infoOf(w) : null; },
     focus, close, destroy: destroyWin, closeAll, onCloseRequested, minimize, maximize, restore,
     workArea: (): WindowBounds => { const a = area(); return { x: 0, y: 0, width: a.width, height: a.height }; },
     setZoom, getZoom: (id: string): number => need(id).zoom,
     setBounds: (id: string, b: Partial<WindowBounds>) => applyBounds(need(id), b),
     setTitle: (id: string, t: string) => setTitle(id, t),
-    setMenu, frameOf: (id: string): HTMLIFrameElement | null => wins.get(id)?.frame ?? null,
+    setMenu, frameOf: (id: string): HTMLIFrameElement | null => { const w = wins.get(id); return w && !w.system ? w.frame : null; },
     show: (id: string) => setVisible(id, true), hide: (id: string) => setVisible(id, false),
     setFullscreen, load,
     getMenu: (id: string): MenuItem[] | null => { const w = need(id); return w.menu === undefined ? rawAppMenu() : w.menu; },
   };
 
   // ---- taskbar / dock, menu bar, tray: slots the frame owns, items the host owns ----
+  /** Adds an item before the system shell's own items (pinned apps, Launchpad, Trash), so the app's items come first in the DOM. The shell orders them on screen with CSS. */
+  function addToBar(bar: HTMLElement, el: HTMLElement) {
+    let before: Element | null = null;
+    for (const c of Array.from(bar.children)) if (c.hasAttribute?.("data-sys-owned") || c.hasAttribute?.("data-sys-placeholder")) { before = c; break; }
+    bar.insertBefore(el, before);
+  }
   function barSlot(): HTMLElement {
     const want = state.os === "mac" ? "dock" : "taskbar";
     const other = want === "dock" ? "taskbar" : "dock";
@@ -663,8 +689,10 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   function renderTaskItem(w: Win) {
     const old = taskEls.get(w.id);
     if (!w.visible) { old?.remove(); taskEls.delete(w.id); return; }
-    const el = elementFromHtml(doc, chrome.taskbarItemHtml({ os: state.os, id: w.id, title: w.title, focused: focusedId === w.id, minimized: w.minimized }));
+    const el = elementFromHtml(doc, chrome.taskbarItemHtml({ os: state.os, id: w.id, title: w.title, focused: focusedId === w.id, minimized: w.minimized, icon: w.system?.icon, appId: w.system?.appId }));
     if (!el) return;
+    if (w.system) { el.setAttribute("data-app-id", w.system.appId); el.setAttribute("data-system", "true"); }
+    try { sysHooks?.taskItem(el, { windowId: w.id, appId: w.system?.appId ?? null }); } catch { /* the shell's decoration is optional */ }
     el.addEventListener("click", () => {
       if (state.os === "mac") emit("activate", { hasVisibleWindows: hasVisible() });
       if (w.minimized) { w.minimized = false; setFocus(w); emitWin("restore", w); }
@@ -672,8 +700,8 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
       else focus(w.id);
     });
     const bar = barSlot();
-    if (old && old.parentNode) old.parentNode.replaceChild(el, old); else bar.appendChild(el);
-    if (el.parentNode !== bar) bar.appendChild(el);
+    if (old && old.parentNode) old.parentNode.replaceChild(el, old); else addToBar(bar, el);
+    if (el.parentNode !== bar) addToBar(bar, el);
     taskEls.set(w.id, el);
   }
 
@@ -803,7 +831,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
       default: try { f.d.execCommand?.(r); } catch { /* not allowed */ }
     }
   }
-  function hideApp() { hiddenByHide = Array.from(wins.values()).filter((w) => w.visible && !w.minimized).map((w) => w.id); for (const id of hiddenByHide) minimize(id); }
+  function hideApp() { hiddenByHide = Array.from(wins.values()).filter((w) => !w.system && w.visible && !w.minimized).map((w) => w.id); for (const id of hiddenByHide) minimize(id); }
   function showApp() { for (const id of hiddenByHide) { const w = wins.get(id); if (w?.minimized) { w.minimized = false; syncWindow(w); emitWin("restore", w); } } hiddenByHide = []; if (focusedId == null) focusNext(); }
   function runRole(role: string) {
     const r = role.toLowerCase();
@@ -1140,6 +1168,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
       const main = wins.get("main");
       if (main) { main.menu = undefined; main.maximized = false; main.minimized = false; main.fullscreen = false; main.visible = true; Object.assign(main, { x: main.initial.x, y: main.initial.y, width: main.initial.width, height: main.initial.height }); rebuildChrome(main); setFocus(main); }
       refresh();
+      try { api.system?.reset(); } catch { /* the layer's own reset failing must not stop the rest */ }
       clip = ""; keepClip();
       fsc.reset();
       logs.length = 0;
@@ -1156,7 +1185,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
       lines.push(`Windows (${list.length}):`);
       for (const w of list) {
         const flags = [focusedId === w.id ? "focused" : "", w.minimized ? "minimized" : "", w.maximized ? "maximized" : "", w.fullscreen ? "fullscreen" : "", !w.visible ? "hidden" : "", blockerOf(w) ? "blocked by a modal window" : ""].filter(Boolean).join(", ");
-        lines.push(`- ${w.id} "${w.title}" ${w.width}x${w.height} at ${w.x},${w.y}${flags ? " (" + flags + ")" : ""}`);
+        lines.push(`- ${w.id} "${w.title}"${w.system ? " (system app)" : ""} ${w.width}x${w.height} at ${w.x},${w.y}${flags ? " (" + flags + ")" : ""}`);
       }
     }
     const cm = currentMenu();
@@ -1173,7 +1202,7 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
   ensureSlots();
   renderMenuBar();
 
-  return {
+  const api: DesktopHost = {
     get os() { return state.os; }, get platform() { return state.platform; }, get dark() { return state.dark; },
     get online() { return state.online; }, get locale() { return state.locale; }, get app() { return app; },
     set, windows, menu, dialog, fs, paths, clipboard, notifications, tray, shortcuts, shell, theme,
@@ -1186,5 +1215,18 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     control, describe, refresh,
     get appRunning() { return appRunning; },
     setAppRunning(on: boolean) { appRunning = !!on; record("window.app-running", { running: appRunning }); renderAppItem(); },
+    system: null,
   };
+
+  // The system layer (taskbar and Start menu, tray, quick settings, clock and calendar, desktop icons, system apps).
+  // A page whose DOM cannot draw it (the unit tests' small fake DOM has no classList) gets none, as does `system: false`.
+  const canDraw = typeof (root as unknown as { classList?: unknown }).classList === "object" && typeof root.querySelector === "function";
+  if (opts.system !== false && canDraw) {
+    try {
+      const layer = installSystemLayer(api, root, { apps: opts.systemApps, setOnline: (online) => set({ online }) });
+      sysHooks = layer.hooks;
+      (api as { system: DesktopHost["system"] }).system = layer.layer;
+    } catch (e) { record("system.error", { where: "install", message: String((e as Error)?.message ?? e) }); }
+  }
+  return api;
 }

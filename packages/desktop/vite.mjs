@@ -18,6 +18,66 @@ const PRELOAD_CANDIDATES = [
   "src/preload.ts", "src/preload.js", "preload.ts", "preload.js",
 ];
 const MOCKS_CANDIDATES = ["shipvo.desktop.mocks.ts", "shipvo.desktop.mocks.js", "src/shipvo.desktop.mocks.ts", "src/shipvo.desktop.mocks.js"];
+const NATIVE_DIR = path.join(HERE, "src", "native-sdk");
+const NATIVE_ENTRY = "virtual:shipvo-native-entry";
+const NATIVE_ENTRY_ID = "\0shipvo-native-entry";
+const NATIVE_BRIDGE = "virtual:shipvo-native-bridge";
+const NATIVE_BRIDGE_ID = "\0shipvo-native-bridge";
+
+/**
+ * A Native SDK project (https://native-sdk.dev), or null. Its `app.json` names the SDK's schema, or the project depends on
+ * `@native-sdk/core`. Shape "core": a TypeScript core (`src/core.ts`) with Native markup (`src/app.native`), run by the
+ * simulator's Native SDK runtime. Shape "web": a web frontend (`index.html`) that talks to the native side through the
+ * bridge, which the simulator answers.
+ */
+export function readNativeSdkProject(root) {
+  const file = path.join(root, "app.json");
+  if (!fs.existsSync(file)) return null;
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+  if (!manifest || typeof manifest !== "object") return null;
+  let dep = false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    dep = !!({ ...pkg.devDependencies, ...pkg.dependencies })["@native-sdk/core"];
+  } catch { /* no package.json */ }
+  const schema = typeof manifest.$schema === "string" && /native-sdk\.dev/.test(manifest.$schema);
+  if (!schema && !dep) return null;
+  const core = fs.existsSync(path.join(root, "src", "core.ts")) && fs.existsSync(path.join(root, "src", "app.native"));
+  return { shape: core ? "core" : "web", manifest };
+}
+
+const jsonForScript = (v) => JSON.stringify(v ?? null).replace(/</g, "\\u003c");
+
+/** The page module that runs a TypeScript-core app in the simulator's Native SDK runtime. */
+function nativeEntrySource(manifest) {
+  const rt = normalize(path.join(NATIVE_DIR, "runtime.ts"));
+  return [
+    `import { mountNativeApp } from ${JSON.stringify(rt)};`,
+    `import * as core from "/src/core.ts";`,
+    `import markup from "/src/app.native?raw";`,
+    `import coreSource from "/src/core.ts?raw";`,
+    `const files = Object.fromEntries(Object.entries(import.meta.glob("/src/**/*.native", { query: "?raw", import: "default", eager: true })).map(([k, v]) => [k.slice(1), v]));`,
+    `const el = document.getElementById("app") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));`,
+    `const app = mountNativeApp(el, { core, markup: { source: markup, files, entry: "src/app.native" }, coreSource, manifest: ${jsonForScript(manifest)} });`,
+    `globalThis.__SHIPVO_NATIVE_APP__ = app;`,
+    `if (import.meta.hot) import.meta.hot.accept("/src/app.native?raw", (m) => m && app.reload({ source: m.default, files, entry: "src/app.native" }));`,
+  ].join("\n");
+}
+
+/** The page module that answers the Native SDK bridge for a web-frontend app, before the app's own code runs. */
+function nativeBridgeSource(manifest) {
+  const bridge = normalize(path.join(NATIVE_DIR, "bridge.ts"));
+  const client = normalize(path.join(HERE, "src", "client", "index.ts"));
+  return [
+    `import { installNativeSdkBridge } from ${JSON.stringify(bridge)};`,
+    `import { hostOf, windowIdOf } from ${JSON.stringify(client)};`,
+    `try { installNativeSdkBridge(window, { host: hostOf(), windowId: () => windowIdOf(), manifest: ${jsonForScript(manifest)} }); }`,
+    `catch (e) { console.warn("[shipvo] Native SDK bridge not installed:", e && e.message); }`,
+  ].join("\n");
+}
+
+const nativeHtml = (title, src) => `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${String(title || "App").replace(/[<&]/g, "")}</title>\n</head>\n<body>\n<div id="app"></div>\n<script type="module" src="${src}"></script>\n</body>\n</html>\n`;
 
 /** What `process.platform` becomes in the browser: the simulated OS, read when the code runs. */
 export const PLATFORM_EXPR = '(globalThis.top?.__SHIPVO_DESKTOP_HOST__?.platform ?? "linux")';
@@ -198,6 +258,7 @@ export function shipvoDesktop(options = {}) {
   let mocksFile = null;
   let capabilities = null;
   let tauriConf = null;
+  let nativeSdk = null;
 
   const tauriFile = (name) => {
     const alias = name === "tauri" ? "core" : name;
@@ -213,7 +274,11 @@ export function shipvoDesktop(options = {}) {
       const aliases = userConfig?.resolve?.alias;
       if (Array.isArray(aliases)) userConfig.resolve.alias = aliases.filter((a) => a?.find !== "electron");
       else if (aliases && typeof aliases === "object") delete aliases.electron;
-      return { base: "./", define: { "process.env.SHIPVO_DESKTOP": '"1"' } };
+      const out = { base: "./", define: { "process.env.SHIPVO_DESKTOP": '"1"' } };
+      // A Native SDK core app has no index.html: the build starts from the runtime entry, and the page is emitted below.
+      const ns = readNativeSdkProject(path.resolve(userConfig?.root ?? process.cwd()));
+      if (ns?.shape === "core") out.build = { rollupOptions: { input: NATIVE_ENTRY } };
+      return out;
     },
     configResolved(config) {
       root = config.root ?? root;
@@ -221,6 +286,7 @@ export function shipvoDesktop(options = {}) {
       mocksFile = options.mocks ? path.resolve(root, options.mocks) : firstExisting(root, MOCKS_CANDIDATES);
       capabilities = readTauriCapabilities(root);
       tauriConf = readTauriConfig(root);
+      nativeSdk = readNativeSdkProject(root);
       // vite-plugin-electron style projects: leave their main/preload builds out.
       for (const plugin of config.plugins ?? []) {
         if (plugin === main || !plugin || typeof plugin.name !== "string" || !ELECTRON_BUILDER.test(plugin.name)) continue;
@@ -234,7 +300,35 @@ export function shipvoDesktop(options = {}) {
       if (m) return tauriFile(m[1]);
       m = /^@tauri-apps\/(plugin-[\w-]+)$/.exec(source);
       if (m) return tauriFile(m[1]);
+      // The Native SDK's core library is not on npm: the simulator's stand-in answers it.
+      if (source === "@native-sdk/core" || /^@native-sdk\/core\/(text|events)$/.test(source)) return path.join(NATIVE_DIR, "core-shim.ts");
+      if (source === NATIVE_ENTRY) return NATIVE_ENTRY_ID;
+      if (source === NATIVE_BRIDGE) return NATIVE_BRIDGE_ID;
       return null;
+    },
+    load(id) {
+      if (id === NATIVE_ENTRY_ID) return nativeEntrySource(nativeSdk?.manifest);
+      if (id === NATIVE_BRIDGE_ID) return nativeBridgeSource(nativeSdk?.manifest);
+      return null;
+    },
+    // Core app, build: the page that loads the entry chunk.
+    generateBundle(_opts, bundle) {
+      if (nativeSdk?.shape !== "core") return;
+      const entry = Object.values(bundle).find((c) => c.type === "chunk" && c.isEntry && c.facadeModuleId === NATIVE_ENTRY_ID);
+      if (!entry || bundle["index.html"]) return;
+      const title = nativeSdk.manifest?.display_name ?? nativeSdk.manifest?.name;
+      this.emitFile({ type: "asset", fileName: "index.html", source: nativeHtml(title, `./${entry.fileName}`) });
+    },
+    // Core app, dev server: the same page at "/".
+    configureServer(server) {
+      if (nativeSdk?.shape !== "core") return;
+      server.middlewares.use(async (req, res, next) => {
+        const url = (req.url ?? "/").split("?")[0];
+        if (url !== "/" && url !== "/index.html") return next();
+        const title = nativeSdk.manifest?.display_name ?? nativeSdk.manifest?.name;
+        const html = await server.transformIndexHtml(url, nativeHtml(title, `/@id/${NATIVE_ENTRY}`));
+        res.setHeader("Content-Type", "text/html"); res.end(html);
+      });
     },
     transformIndexHtml: {
       order: "pre",
@@ -243,6 +337,8 @@ export function shipvoDesktop(options = {}) {
         // Tauri apps: the permissions the app declared, for the simulator's capability checks.
         if (capabilities) tags.push({ tag: "script", children: `globalThis.__SHIPVO_TAURI_CAPABILITIES__=${JSON.stringify(capabilities).replace(/</g, "\u003c")};`, injectTo: "head-prepend" });
         if (tauriConf) tags.push({ tag: "script", children: `globalThis.__SHIPVO_TAURI_CONFIG__=${JSON.stringify(tauriConf).replace(/</g, "\u003c")};`, injectTo: "head-prepend" });
+        // Native SDK web-frontend apps: the bridge first, so the app's own code finds it when it starts.
+        if (nativeSdk?.shape === "web") tags.push({ tag: "script", attrs: { type: "module", src: `/@id/${NATIVE_BRIDGE}` }, injectTo: "head-prepend" });
         for (const file of [preloadFile, mocksFile]) {
           if (!file) continue;
           const rel = normalize(path.relative(root, file));

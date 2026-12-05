@@ -42,15 +42,17 @@ export type DesktopFrame = {
   css: string;
 };
 export type DesktopChrome = {
-  windowHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; maximized: boolean; frameless?: boolean; menu?: DesktopMenuItem[]; minimized?: boolean }): string;
+  windowHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; maximized: boolean; frameless?: boolean; menu?: DesktopMenuItem[]; minimized?: boolean; /** A system app icon (inline SVG). */ icon?: string }): string;
   menuBarHtml(os: DesktopOS, appName: string, menu: DesktopMenuItem[]): string;
-  taskbarItemHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; minimized: boolean }): string;
+  taskbarItemHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; minimized: boolean; /** A system app icon (inline SVG) and its id. */ icon?: string; appId?: string }): string;
   trayItemHtml(t: { id: string; tooltip: string; title?: string }): string;
 };
 export const DESKTOP_SKINS: Record<DesktopOS, DesktopSkin>;
 /** The desktop surface with every slot the host fills, a wallpaper and a clock. `css` skins all three OSes in light and dark from `data-os` and `data-dark` on the root. */
 export function renderDesktop(options?: { os?: DesktopOS; dark?: boolean; app?: string }): DesktopFrame;
 export const desktopChrome: DesktopChrome;
+/** The ids of the built-in wallpapers (pure CSS, selected with data-wallpaper on the desktop root). "default" is the OS's own. */
+export const WALLPAPER_IDS: string[];
 /** Browser script that keeps the clock live and follows `data-os`. */
 export function desktopStatusScript(): string;
 /** The clock text for an OS. */

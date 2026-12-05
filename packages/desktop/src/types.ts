@@ -1,6 +1,8 @@
 // Shared names for the Shipvo desktop simulator. Every stream imports from here.
 // Erasable TypeScript only: this file is served to the browser with types stripped and run by `node --test` directly.
 
+import type { SystemApp, SystemLayer } from "./system/types.ts";
+
 export type DesktopOS = "windows" | "mac" | "linux";
 
 /** What `process.platform` reports for each skin. */
@@ -38,6 +40,14 @@ export type WindowBounds = { x: number; y: number; width: number; height: number
 export type WindowInfo = {
   id: string; title: string; x: number; y: number; width: number; height: number;
   focused: boolean; minimized: boolean; maximized: boolean; fullscreen: boolean; visible: boolean; url: string;
+  /** Only on a system app's window (Files, Settings...): true, and the app's id. The app's own windows have neither. */
+  system?: boolean; appId?: string;
+};
+/** A window whose content is a DOM element a system app draws into, not the app's iframe. */
+export type SystemWindowOptions = WindowOptions & {
+  appId: string; icon?: string;
+  /** Called once with the content element. Returns the function that cleans up when the window closes. */
+  mount(content: HTMLElement): (() => void) | void;
 };
 export type WindowAction =
   | "create" | "close" | "focus" | "blur" | "minimize" | "maximize" | "restore" | "move" | "resize"
@@ -52,10 +62,10 @@ export type LogEntry = { t: number; kind: string; simulated: true; detail: Recor
 // ---- chrome (implemented by @shipvo/sim/desktop-frame.mjs) ----
 
 export type DesktopChrome = {
-  windowHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; maximized: boolean; frameless?: boolean; menu?: MenuItem[] }): string;
+  windowHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; maximized: boolean; frameless?: boolean; menu?: MenuItem[]; /** A system app's icon (inline SVG). */ icon?: string }): string;
   /** The mac global bar; "" on windows and linux. */
   menuBarHtml(os: DesktopOS, appName: string, menu: MenuItem[]): string;
-  taskbarItemHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; minimized: boolean }): string;
+  taskbarItemHtml(w: { os: DesktopOS; id: string; title: string; focused: boolean; minimized: boolean; /** A system app's icon (inline SVG) and id. */ icon?: string; appId?: string }): string;
   trayItemHtml(t: { id: string; tooltip: string; title?: string }): string;
 };
 
@@ -200,7 +210,10 @@ export type DesktopTheme = { get(): "light" | "dark"; set(v: "light" | "dark"): 
 export type CloseHandler = (e: { id: string; info: WindowInfo }) => boolean | void | Promise<boolean | void>;
 export type DesktopWindows = {
   create(opts?: WindowOptions): WindowInfo;
-  list(): WindowInfo[];
+  /** Opens a window drawn by a system app (a DOM element instead of the app's iframe). Same chrome, focus order and taskbar item. */
+  createSystem(opts: SystemWindowOptions): WindowInfo;
+  /** The app's own windows. `{ system: true }` adds the system apps' windows. */
+  list(opts?: { system?: boolean }): WindowInfo[];
   get(id: string): WindowInfo | null;
   focus(id: string): void;
   /** Asks the window to close: close-request handlers run first and any of them can veto. Resolves true when the window closed. Synchronous when no handler is async. */
@@ -279,6 +292,8 @@ export type DesktopHost = {
   describe(): string;
   /** Draws the taskbar or dock items, the tray and the menu bar again. Call it after the frame swaps those slots. */
   refresh(): void;
+  /** The system layer (shell surfaces, system apps), or null when the host was made with `system: false` or on a DOM that cannot draw it. */
+  readonly system: SystemLayer | null;
 };
 
 export type CreateDesktopHostOptions = {
@@ -288,6 +303,10 @@ export type CreateDesktopHostOptions = {
   chrome?: DesktopChrome;
   /** What a new window loads when it has no url of its own. Default "/app/". */
   appUrl?: string;
+  /** Install the system layer (taskbar or dock with system apps, quick settings, calendar, desktop icons...). Default true. */
+  system?: boolean;
+  /** Replaces the built-in system apps (tests). */
+  systemApps?: SystemApp[];
 };
 
 // ---- client ----
