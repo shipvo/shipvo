@@ -1,5 +1,6 @@
 // Folder names shared by `path` and `plugin-fs`, resolved through the host's `paths`.
 import { host } from "./_host.ts";
+import { identifierSync } from "./app.ts";
 
 export const BaseDirectory = {
   Audio: 1,
@@ -28,20 +29,34 @@ export const BaseDirectory = {
 } as const;
 export type BaseDirectory = (typeof BaseDirectory)[keyof typeof BaseDirectory];
 
-/** The absolute folder for a `BaseDirectory` value on the simulated OS. */
+/** Folders Tauri does not have on an OS (path resolver docs): they reject. */
+const UNSUPPORTED: Record<string, number[]> = {
+  windows: [BaseDirectory.Executable, BaseDirectory.Runtime, BaseDirectory.Font],
+  mac: [BaseDirectory.Executable, BaseDirectory.Runtime, BaseDirectory.Template],
+  linux: [],
+};
+
+/** The bundle identifier, as the app folders use it. */
+function identifier(): string {
+  return identifierSync();
+}
+
+/** The absolute folder for a `BaseDirectory` value on the simulated OS. Throws a string where Tauri has no such folder. */
 export function baseDirPath(dir: number): string {
   const h = host();
   const p = h.paths;
   const os = h.os;
+  if (UNSUPPORTED[os].includes(dir)) throw `path not available on ${os}: base directory ${String(dir)}`;
   const home = p.get("home");
   const appData = p.get("appData");
-  const userData = p.get("userData");
   const j = p.join;
-  const name = p.basename(userData);
-  const config = os === "linux" ? j(home, ".config") : appData;
-  const data = os === "linux" ? j(home, ".local", "share") : appData;
+  const id = identifier();
+  const xdgData = j(home, ".local", "share");
+  const roaming = os === "linux" ? j(home, ".config") : appData;
+  const config = roaming;
+  const data = os === "linux" ? xdgData : appData;
   const local = os === "windows" ? j(home, "AppData", "Local") : data;
-  const cache = os === "windows" ? j(home, "AppData", "Local", "cache") : os === "mac" ? j(home, "Library", "Caches") : j(home, ".cache");
+  const cache = os === "windows" ? j(home, "AppData", "Local") : os === "mac" ? j(home, "Library", "Caches") : j(home, ".cache");
   switch (dir) {
     case BaseDirectory.Audio:
       return j(home, "Music");
@@ -68,25 +83,25 @@ export function baseDirPath(dir: number): string {
     case BaseDirectory.Temp:
       return p.get("temp");
     case BaseDirectory.AppConfig:
-      return j(config, name);
+      return j(config, id);
     case BaseDirectory.AppData:
-      return userData;
+      return j(data, id);
     case BaseDirectory.AppLocalData:
-      return os === "windows" ? j(local, name) : userData;
+      return j(local, id);
     case BaseDirectory.AppCache:
-      return j(cache, name);
+      return j(cache, id);
     case BaseDirectory.AppLog:
-      return os === "mac" ? j(home, "Library", "Logs", name) : j(local, name, "logs");
+      return os === "mac" ? j(home, "Library", "Logs", id) : os === "windows" ? j(local, id, "logs") : j(xdgData, id, "logs");
     case BaseDirectory.Desktop:
       return p.get("desktop");
     case BaseDirectory.Executable:
-      return p.dirname(p.get("exe"));
+      return j(home, ".local", "bin");
     case BaseDirectory.Font:
-      return os === "windows" ? j(home, "AppData", "Local", "Microsoft", "Windows", "Fonts") : os === "mac" ? j(home, "Library", "Fonts") : j(home, ".local", "share", "fonts");
+      return os === "mac" ? j(home, "Library", "Fonts") : j(xdgData, "fonts");
     case BaseDirectory.Home:
       return home;
     case BaseDirectory.Runtime:
-      return os === "linux" ? "/run/user/1000" : p.get("temp");
+      return "/run/user/1000";
     case BaseDirectory.Template:
       return j(home, "Templates");
     default:

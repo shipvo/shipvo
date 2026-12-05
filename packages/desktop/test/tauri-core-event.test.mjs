@@ -32,13 +32,14 @@ test("a throwing mock rejects with the thrown value", async () => {
   mocks.clearCommands();
   mocks.registerCommands({ boom: () => { throw "nope"; }, boom2: async () => { throw new Error("bad"); } });
   await assert.rejects(core.invoke("boom"), (e) => e === "nope");
-  await assert.rejects(core.invoke("boom2"), /bad/);
+  // an Error becomes its message string, as a Rust Err would
+  await assert.rejects(core.invoke("boom2"), (e) => e === "bad");
 });
 
 test("an unmocked command rejects with the exact message and logs invoke.unmocked", async () => {
   const h = install("linux");
   mocks.clearCommands();
-  await assert.rejects(core.invoke("missing_cmd", {}), (e) => e.message === UNMOCKED("missing_cmd"));
+  await assert.rejects(core.invoke("missing_cmd", {}), (e) => e === UNMOCKED("missing_cmd"));
   const entry = h.log().find((e) => e.kind === "invoke.unmocked");
   assert.equal(entry.detail.command, "missing_cmd");
   assert.equal(h.log().some((e) => e.kind === "invoke.call"), false);

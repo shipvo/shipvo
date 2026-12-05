@@ -55,3 +55,9 @@ export function clearMocks(): void {
 export function setNotificationPermission(value: "granted" | "denied" | "default"): void {
   state().permission = value;
 }
+
+/** Deliver URLs to the app as if the OS opened them (for `plugin-deep-link`'s `onOpenUrl`). */
+export function simulateOpenUrl(urls: string[]): void {
+  // Imported lazily so this file stays free of plugin imports at load time.
+  void import("./plugin-deep-link.ts").then((m) => m._deliver(urls));
+}

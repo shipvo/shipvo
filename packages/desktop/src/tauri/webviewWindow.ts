@@ -6,6 +6,7 @@ export type WebviewOptions = WindowOptions;
 
 /** A window with its web content. In the simulator every window is both. */
 export class WebviewWindow extends Window {
+  protected targetKind: "Window" | "WebviewWindow" = "WebviewWindow";
   constructor(label: string, options: WebviewOptions = {}) {
     super(label, options);
   }
@@ -15,7 +16,7 @@ export class WebviewWindow extends Window {
   static getCurrent(): WebviewWindow {
     return new WebviewWindow(windowId(), { skip: true });
   }
-  static getAll(): WebviewWindow[] {
+  static async getAll(): Promise<WebviewWindow[]> {
     return host().windows.list().map((w) => new WebviewWindow(w.id, { skip: true }));
   }
   async setZoom(_scale: number): Promise<void> {}
@@ -27,5 +28,5 @@ export function getCurrentWebviewWindow(): WebviewWindow {
   return WebviewWindow.getCurrent();
 }
 export function getAllWebviewWindows(): Promise<WebviewWindow[]> {
-  return Promise.resolve(WebviewWindow.getAll());
+  return WebviewWindow.getAll();
 }

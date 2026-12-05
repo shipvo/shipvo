@@ -13,11 +13,16 @@ export async function invoke<T = unknown>(cmd: string, args: InvokeArgs = {}, _o
   const mock = lookupCommand(cmd);
   if (!mock) {
     logEvent("invoke.unmocked", { command: cmd });
-    throw new Error(`Command "${cmd}" has no simulator mock. Add it to shipvo.desktop.mocks.ts.`);
+    // The real runtime rejects with the serialized backend error, which is a string for `Err(String)`.
+    throw `Command "${cmd}" has no simulator mock. Add it to shipvo.desktop.mocks.ts.`;
   }
   logEvent("invoke.call", { command: cmd, args: describeArgs(args) });
-  // A mock that throws or rejects rejects the call with the same value, like a Rust `Err`.
-  return (await mock(args as Record<string, unknown>)) as T;
+  try {
+    return (await mock(args as Record<string, unknown>)) as T;
+  } catch (err) {
+    // Rust can only send serializable values, so an Error becomes its message. Other thrown values pass through.
+    throw err instanceof Error ? err.message : err;
+  }
 }
 
 function describeArgs(args: unknown): unknown {

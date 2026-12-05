@@ -102,6 +102,7 @@ test("app info", async () => {
   assert.equal(await app.getIdentifier(), "dev.shipvo.notes");
 });
 
+const B = String.fromCharCode(92);
 const CASES = {
   windows: { home: "C:\\Users\\me", sep: "\\", join: "C:\\Users\\me\\a\\b.txt", docs: "C:\\Users\\me\\Documents", data: "C:\\Users\\me\\AppData\\Roaming\\My App" },
   mac: { home: "/Users/me", sep: "/", join: "/Users/me/a/b.txt", docs: "/Users/me/Documents", data: "/Users/me/Library/Application Support/My App" },
@@ -112,7 +113,15 @@ for (const [os, c] of Object.entries(CASES)) {
     install(os);
     assert.equal(await path.homeDir(), c.home);
     assert.equal(await path.documentDir(), c.docs);
-    assert.equal(await path.appDataDir(), c.data);
+    const id = "dev.shipvo.my-app";
+    const dirs = { windows: ["C:"+B+"Users"+B+"me"+B+"AppData"+B+"Roaming", "C:"+B+"Users"+B+"me"+B+"AppData"+B+"Local"], mac: ["/Users/me/Library/Application Support"], linux: ["/home/me/.local/share"] }[os];
+    assert.equal(await path.appDataDir(), dirs[0] + c.sep + id);
+    assert.equal(await path.appLocalDataDir(), (dirs[1] ?? dirs[0]) + c.sep + id);
+    if (os === "linux") assert.equal(await path.appConfigDir(), "/home/me/.config/" + id);
+    // folders Tauri does not have on this OS reject
+    if (os !== "linux") await assert.rejects(path.runtimeDir(), /not available/);
+    if (os === "windows") await assert.rejects(path.fontDir(), /not available/);
+    if (os === "mac") await assert.rejects(path.templateDir(), /not available/);
     assert.equal(path.sep(), c.sep);
     assert.equal(await path.join(c.home, "a", "..", "a", "b.txt"), c.join);
     assert.equal(await path.basename(c.join), "b.txt");
@@ -135,4 +144,100 @@ test("root index exports the namespaces and invoke", () => {
   assert.equal(typeof root.event.listen, "function");
   assert.equal(typeof root.menu.Menu, "function");
   assert.equal(typeof root.tray.TrayIcon, "function");
+});
+
+test("identifier comes from the Vite plugin's config when it is given", async () => {
+  install("linux");
+  globalThis.__SHIPVO_TAURI_CONFIG__ = { identifier: "com.example.notes", productName: "Notes", version: "1.2.3", tauriVersion: "2.4.0" };
+  try {
+    assert.equal(await app.getIdentifier(), "com.example.notes");
+    assert.equal(await app.getName(), "Notes");
+    assert.equal(await app.getVersion(), "1.2.3");
+    assert.equal(await app.getTauriVersion(), "2.4.0");
+    assert.equal(await path.appDataDir(), "/home/me/.local/share/com.example.notes");
+  } finally {
+    delete globalThis.__SHIPVO_TAURI_CONFIG__;
+  }
+});
+
+test("Window.getAll and WebviewWindow.getAll return promises", async () => {
+  install("linux");
+  const a = win.Window.getAll();
+  assert.ok(a instanceof Promise);
+  assert.equal((await a).length, 1);
+  const b = wvw.WebviewWindow.getAll();
+  assert.ok(b instanceof Promise);
+  assert.equal((await b)[0] instanceof wvw.WebviewWindow, true);
+  assert.ok(win.getAllWindows() instanceof Promise);
+  assert.ok(wvw.getAllWebviewWindows() instanceof Promise);
+});
+
+test("Window.emit is global, except tauri://created", async () => {
+  install("linux");
+  new win.Window("b", {});
+  const got = [];
+  asWindow("b");
+  await ev.listen("note", (e) => got.push(e.payload));
+  asWindow("main");
+  await win.getCurrentWindow().emit("note", 1);
+  assert.deepEqual(got, [1]);
+  await win.getCurrentWindow().emitTo("main", "note", 2);
+  assert.deepEqual(got, [1]);
+  await ev.emitTo({ kind: "App" }, "note", 3);
+  assert.deepEqual(got, [1]);
+});
+
+test("event names outside the documented set are rejected", async () => {
+  install("linux");
+  await assert.rejects(ev.emit("my.event"), /not a valid event name/);
+  await assert.rejects(ev.listen("bad name", () => {}), /not a valid event name/);
+  await ev.emit("ok-name/with:parts_1");
+  assert.equal(ev.TauriEvent.WINDOW_RESUMED, "tauri://resumed");
+});
+
+test("window events carry Physical sizes and positions", async () => {
+  const h = install("linux");
+  const w = win.getCurrentWindow();
+  let size, at;
+  await w.onResized((e) => (size = e.payload));
+  await w.onMoved((e) => (at = e.payload));
+  h.windows.setBounds("main", { width: 300, height: 200 });
+  h.windows.setBounds("main", { x: 9, y: 8 });
+  assert.ok(size instanceof win.PhysicalSize);
+  assert.ok(at instanceof win.PhysicalPosition);
+});
+
+test("new window methods exist and remember their flags", async () => {
+  install("mac");
+  const w = win.getCurrentWindow();
+  await w.setEnabled(false);
+  assert.equal(await w.isEnabled(), false);
+  await w.setClosable(false);
+  assert.equal(await w.isClosable(), false);
+  await w.setMinimizable(false);
+  assert.equal(await w.isMinimizable(), false);
+  await w.setBadgeCount(3);
+  await w.setBadgeLabel("3");
+  await w.setAlwaysOnBottom(true);
+  await w.clearEffects();
+  await w.setCursorIcon("pointer");
+  await w.setSimpleFullscreen(false);
+  const m = await win.primaryMonitor();
+  assert.ok(m.workArea.size.height < m.size.height);
+});
+
+test("close uses the host's vetoable close when it has one", async () => {
+  const h = install("linux");
+  const handlers = [];
+  h.windows.onCloseRequested = (id, fn) => { handlers.push([id, fn]); return () => {}; };
+  let destroyed = null;
+  h.windows.destroy = (id) => { destroyed = id; };
+  const w = win.getCurrentWindow();
+  await w.onCloseRequested((e) => e.preventDefault());
+  assert.equal(handlers.length, 1);
+  assert.equal(await handlers[0][1](), false);
+  await w.onCloseRequested(() => {});
+  assert.equal(await handlers[1][1](), undefined);
+  await w.destroy();
+  assert.equal(destroyed, "main");
 });

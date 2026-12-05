@@ -3,6 +3,7 @@ export * as app from "./app.ts";
 export * as core from "./core.ts";
 export * as dpi from "./dpi.ts";
 export * as event from "./event.ts";
+export * as image from "./image.ts";
 export * as menu from "./menu.ts";
 export * as mocks from "./mocks.ts";
 export * as path from "./path.ts";

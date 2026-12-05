@@ -42,7 +42,7 @@ test("dialog.save returns a path or null", async () => {
 
 test("dialog.message, ask and confirm", async () => {
   const h = install("linux");
-  assert.equal(await dialog.message("Saved", { title: "Done", kind: "info" }), undefined);
+  assert.equal(await dialog.message("Saved", { title: "Done", kind: "info" }), "Ok");
   let box = h._dialogCalls.at(-1)[1];
   assert.equal(box.message, "Saved");
   assert.equal(box.title, "Done");
@@ -196,8 +196,8 @@ test("global shortcuts register, fire, and unregister", async () => {
   assert.equal(await gs.isRegistered("CommandOrControl+Shift+K"), true);
   assert.equal(h.shortcuts.isRegistered("CmdOrCtrl+Shift+K"), true);
   h.shortcuts.press("CmdOrCtrl+Shift+K");
-  assert.equal(fired.length, 1);
-  assert.equal(fired[0].state, "Pressed");
+  assert.deepEqual(fired.map((e) => e.state), ["Pressed", "Released"]);
+  assert.equal(fired[0].id, fired[1].id);
   assert.equal(fired[0].shortcut, "CommandOrControl+Shift+K");
   await assert.rejects(gs.register("CommandOrControl+Shift+K", () => {}), /already registered/);
   await gs.unregister("CommandOrControl+Shift+K");
@@ -219,10 +219,12 @@ test("store persists JSON in the simulated fs under the app data folder", async 
   assert.deepEqual(await s.keys(), ["theme", "count"]);
   assert.equal(await s.has("count"), true);
   assert.equal(await s.length(), 2);
-  const file = h.paths.join(h.paths.get("userData"), "settings.json");
+  await s.save();
+  const file = h.paths.join(await path.appDataDir(), "settings.json");
   assert.deepEqual(JSON.parse(h.fs.readFile(file, "utf8")), { theme: "dark", count: 3 });
   assert.equal(await s.delete("count"), true);
   assert.equal(await s.delete("count"), false);
+  await s.save();
   assert.equal(JSON.parse(h.fs.readFile(file, "utf8")).count, undefined);
   assert.equal((await store.getStore("settings.json")).path, file);
   // a second load of the same path is the same store; after close, a fresh one reads the file
@@ -232,6 +234,7 @@ test("store persists JSON in the simulated fs under the app data folder", async 
   assert.notEqual(again, s);
   assert.equal(await again.get("theme"), "dark");
   await again.clear();
+  await again.save();
   assert.deepEqual(JSON.parse(h.fs.readFile(file, "utf8")), {});
 });
 
@@ -240,5 +243,6 @@ test("LazyStore loads on first use", async () => {
   const l = new store.LazyStore("lazy.json");
   await l.set("a", 1);
   assert.equal(await l.get("a"), 1);
-  assert.equal(h.fs.exists(h.paths.join(h.paths.get("userData"), "lazy.json")), true);
+  await l.save();
+  assert.equal(h.fs.exists(h.paths.join(await path.appDataDir(), "lazy.json")), true);
 });

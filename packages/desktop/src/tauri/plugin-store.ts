@@ -1,6 +1,9 @@
 import { host, state } from "./_host.ts";
+import { need } from "./_caps.ts";
+import { Resource } from "./core.ts";
 import { baseDirPath, BaseDirectory } from "./_dirs.ts";
 
+/** `autoSave` is the debounce in milliseconds (default 100); `false` turns it off. */
 export type StoreOptions = { defaults?: Record<string, unknown>; autoSave?: boolean | number; overrideDefaults?: boolean; createNew?: boolean };
 export type UnlistenFn = () => void;
 
@@ -15,24 +18,31 @@ function cache(): Map<string, Store> {
 }
 
 /** A key-value file kept as JSON in the simulated file system, under the app data folder. */
-export class Store {
+let rids = 0;
+export class Store extends Resource {
   path: string;
+  #timer: ReturnType<typeof setTimeout> | null = null;
   #data: Record<string, unknown> = {};
   #opts: StoreOptions;
   #keyWatchers = new Map<string, Set<(v: unknown) => void>>();
   #watchers = new Set<(k: string, v: unknown) => void>();
 
   constructor(path: string, opts: StoreOptions = {}) {
+    super(++rids);
     this.path = path;
     this.#opts = opts;
   }
 
   static async load(path: string, options: StoreOptions = {}): Promise<Store> {
     const full = storePath(path);
+    need("store:allow-load", "plugin:store|load");
     const hit = cache().get(full);
-    if (hit) return hit;
+    if (hit && !options.createNew) return hit;
     const s = new Store(full, options);
-    await s.reload({ ignoreDefaults: false });
+    if (options.createNew) {
+      // A fresh store with the defaults, whatever is on disk.
+      s.#data = { ...(options.defaults ?? {}) };
+    } else await s.reload({ ignoreDefaults: false });
     cache().set(full, s);
     return s;
   }
@@ -41,7 +51,7 @@ export class Store {
     return cache().get(storePath(path)) ?? null;
   }
 
-  async reload(_opts?: { ignoreDefaults?: boolean }): Promise<void> {
+  async reload(opts?: { ignoreDefaults?: boolean }): Promise<void> {
     const fs = host().fs;
     let data: Record<string, unknown> = {};
     if (fs.exists(this.path)) {
@@ -52,11 +62,17 @@ export class Store {
         data = {};
       }
     }
-    for (const [k, v] of Object.entries(this.#opts.defaults ?? {})) if (!(k in data)) data[k] = v;
+    if (!opts?.ignoreDefaults) {
+      for (const [k, v] of Object.entries(this.#opts.defaults ?? {})) if (this.#opts.overrideDefaults || !(k in data)) data[k] = v;
+    }
     this.#data = data;
   }
 
   async save(): Promise<void> {
+    if (this.#timer) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
     const fs = host().fs;
     fs.mkdir(host().paths.dirname(this.path), { recursive: true });
     fs.writeFile(this.path, JSON.stringify(this.#data, null, 2));
@@ -65,7 +81,23 @@ export class Store {
   async #changed(key: string, value: unknown): Promise<void> {
     for (const cb of this.#keyWatchers.get(key) ?? []) cb(value);
     for (const cb of this.#watchers) cb(key, value);
-    if (this.#opts.autoSave !== false) await this.save();
+    this.#autoSave();
+  }
+
+  /** Writes after a pause (100 ms unless `autoSave` is a number), like the real plugin. `save()` writes at once. */
+  #autoSave(): void {
+    const a = this.#opts.autoSave;
+    if (a === false) return;
+    const ms = typeof a === "number" ? a : 100;
+    if (ms <= 0) {
+      void this.save();
+      return;
+    }
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      void this.save();
+    }, ms);
   }
 
   async set(key: string, value: unknown): Promise<void> {
@@ -88,11 +120,11 @@ export class Store {
     const keys = Object.keys(this.#data);
     this.#data = {};
     for (const k of keys) await this.#changed(k, undefined);
-    if (this.#opts.autoSave !== false) await this.save();
+    this.#autoSave();
   }
   async reset(): Promise<void> {
     this.#data = { ...(this.#opts.defaults ?? {}) };
-    if (this.#opts.autoSave !== false) await this.save();
+    this.#autoSave();
   }
   async keys(): Promise<string[]> {
     return Object.keys(this.#data);
@@ -117,6 +149,7 @@ export class Store {
     return () => this.#watchers.delete(cb as (k: string, v: unknown) => void);
   }
   async close(): Promise<void> {
+    if (this.#timer) await this.save();
     cache().delete(this.path);
   }
 }

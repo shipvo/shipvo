@@ -23,6 +23,8 @@ export type TauriState = {
   windowWatch: boolean;
   activeMenu: unknown;
   nextId: number;
+  /** Scratch space for individual modules (notification ids, fs watchers, window-state ...). */
+  bag: Record<string, any>;
 };
 
 export function state(): TauriState {
@@ -37,6 +39,7 @@ export function state(): TauriState {
       windowWatch: false,
       activeMenu: null,
       nextId: 1,
+      bag: {},
     };
   }
   return h.__tauriState;
@@ -65,6 +68,21 @@ export function desktopConfig(): { os?: string; dark?: boolean; app?: string; ve
     cfg = g.__SHIPVO_DESKTOP__;
   }
   return (cfg ?? {}) as { os?: string; dark?: boolean; app?: string; version?: string };
+}
+
+/**
+ * What the Vite plugin can give the app about its `tauri.conf.json`, on `globalThis.__SHIPVO_TAURI_CONFIG__`:
+ * `{ identifier?, productName?, version?, tauriVersion? }`. Missing values get simulator defaults.
+ */
+export function tauriConfig(): { identifier?: string; productName?: string; version?: string; tauriVersion?: string } {
+  const g = globalThis as unknown as { __SHIPVO_TAURI_CONFIG__?: object; top?: { __SHIPVO_TAURI_CONFIG__?: object } | null };
+  let cfg: object | undefined;
+  try {
+    cfg = g.__SHIPVO_TAURI_CONFIG__ ?? g.top?.__SHIPVO_TAURI_CONFIG__;
+  } catch {
+    cfg = g.__SHIPVO_TAURI_CONFIG__;
+  }
+  return (cfg ?? {}) as { identifier?: string; productName?: string; version?: string; tauriVersion?: string };
 }
 
 /** Tauri spells the platform accelerator `CommandOrControl`; the host uses Electron's `CmdOrCtrl`. */

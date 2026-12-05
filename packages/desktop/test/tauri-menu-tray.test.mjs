@@ -69,15 +69,33 @@ test("popup runs the action of the chosen item", async () => {
   assert.deepEqual(h.menu.lastPopup.at, { x: 1, y: 2, windowId: undefined });
 });
 
-test("Menu.default has File, Edit and Window", async () => {
-  install("linux");
-  const m = await menu.Menu.default();
-  const labels = (await m.items()).map((i) => i);
-  assert.equal(labels.length, 3);
+test("Menu.default differs by OS", async () => {
+  const labels = async (os) => {
+    install(os);
+    const m = await menu.Menu.default();
+    const out = [];
+    for (const s of await m.items()) out.push(await s.text());
+    return out;
+  };
+  assert.deepEqual(await labels("windows"), ["File", "Edit", "View", "Window", "Help"]);
+  assert.deepEqual(await labels("linux"), ["Edit", "View", "Window", "Help"]);
+  const mac = await labels("mac");
+  assert.equal(mac[0], "My App");
+  assert.deepEqual(mac.slice(1), ["File", "Edit", "View", "Window"]);
+});
+
+test("macOS has one global menu: setAsWindowMenu is ignored, non-submenu top items are warned about", async () => {
+  const h = install("mac");
+  const m = await menu.Menu.new({ items: [await menu.MenuItem.new({ text: "Loose" })] });
+  await m.setAsAppMenu();
+  assert.ok(h.log().some((e) => e.kind === "menu.warning"));
+  await m.setAsWindowMenu();
+  assert.equal(h.windows.getMenu("main"), null);
+  assert.ok(h.log().some((e) => e.kind === "plugin.unsupported" && e.detail.function === "setAsWindowMenu"));
 });
 
 test("TrayIcon.new creates a tray item with a menu; update and close work", async () => {
-  const h = install("windows");
+  const h = install("mac");
   const hits = [];
   const m = await menu.Menu.new({ items: [await menu.MenuItem.new({ id: "show", text: "Show", action: () => hits.push("show") })] });
   const t = await tray.TrayIcon.new({ id: "main-tray", tooltip: "My app", menu: m });
@@ -92,4 +110,46 @@ test("TrayIcon.new creates a tray item with a menu; update and close work", asyn
   assert.equal((await tray.TrayIcon.getById("main-tray")).id, "main-tray");
   await t.close();
   assert.equal(h.tray.list().length, 0);
+});
+
+test("tray per-OS limits: no title on Windows, no tooltip on Linux", async () => {
+  let h = install("windows");
+  let t = await tray.TrayIcon.new({ id: "a", tooltip: "tip", title: "ttl" });
+  assert.equal(h.tray.list()[0].tooltip, "tip");
+  assert.equal(h.tray.list()[0].title, "");
+  await t.setTitle("x");
+  assert.equal(h.tray.list()[0].title, "");
+  h = install("linux");
+  t = await tray.TrayIcon.new({ id: "b", tooltip: "tip" });
+  assert.equal(h.tray.list()[0].tooltip, "");
+  await t.setTooltip("y");
+  assert.equal(h.tray.list()[0].tooltip, "");
+  // once a menu is set, setMenu(null) has no effect on Linux
+  const m = await menu.Menu.new({ items: [await menu.MenuItem.new({ text: "A" })] });
+  await t.setMenu(m);
+  await t.setMenu(null);
+  assert.equal(h.tray.list()[0].menu.length, 1);
+});
+
+test("tray action receives Click events from the host (not on Linux); setVisible re-creates the tray", async () => {
+  const h = install("windows");
+  const subs = {};
+  h.tray.on = (name, cb) => { subs[name] = cb; return () => delete subs[name]; };
+  const got = [];
+  const t = await tray.TrayIcon.new({ id: "t", tooltip: "x", action: (e) => got.push([e.type, e.button, e.buttonState]) });
+  subs["click"]("t");
+  subs["right-click"]({ id: "t" });
+  subs["double-click"]("t");
+  subs["click"]("someone-else");
+  assert.deepEqual(got, [["Click", "Left", "Down"], ["Click", "Left", "Up"], ["Click", "Right", "Down"], ["Click", "Right", "Up"], ["DoubleClick", "Left", undefined]]);
+  await t.setVisible(false);
+  assert.equal(h.tray.list().length, 0);
+  await t.setVisible(true);
+  assert.equal(h.tray.list()[0].id, "t");
+  await t.showMenu();
+  await t.close();
+  assert.equal(Object.keys(subs).length, 0);
+  const h2 = install("linux");
+  h2.tray.on = () => { throw new Error("must not subscribe on linux"); };
+  await tray.TrayIcon.new({ id: "l", action: () => {} });
 });

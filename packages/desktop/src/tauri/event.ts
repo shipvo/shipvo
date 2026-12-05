@@ -1,5 +1,5 @@
 import { windowId } from "./_host.ts";
-import { addListener, dispatch, targetLabel } from "./_bus.ts";
+import { addListener, checkName, dispatch, toSpec } from "./_bus.ts";
 import type { Event, EventCallback, EventTargetSpec, UnlistenFn } from "./_bus.ts";
 import { ensureWindowEvents } from "./_winevents.ts";
 
@@ -16,6 +16,8 @@ export const TauriEvent = {
   WINDOW_BLUR: "tauri://blur",
   WINDOW_SCALE_FACTOR_CHANGED: "tauri://scale-change",
   WINDOW_THEME_CHANGED: "tauri://theme-changed",
+  WINDOW_RESUMED: "tauri://resumed",
+  WINDOW_SUSPENDED: "tauri://suspended",
   WINDOW_CREATED: "tauri://window-created",
   WEBVIEW_CREATED: "tauri://webview-created",
   DRAG_ENTER: "tauri://drag-enter",
@@ -26,6 +28,7 @@ export const TauriEvent = {
 
 /** Listen for an event on the app-wide bus. Resolves to a function that stops listening. */
 export async function listen<T>(event: string, handler: EventCallback<T>, options?: Options): Promise<UnlistenFn> {
+  checkName(event);
   if (event.startsWith("tauri://")) ensureWindowEvents();
   return addListener(event, handler as EventCallback<never>, windowId(), options?.target);
 }
@@ -50,10 +53,12 @@ export async function once<T>(event: string, handler: EventCallback<T>, options?
 
 /** Send an event to every listener in every window. */
 export async function emit<T>(event: string, payload?: T): Promise<void> {
+  checkName(event);
   dispatch(event, payload, null);
 }
 
 /** Send an event to the listeners of one window (a label, or a `{ kind, label }` target). */
 export async function emitTo<T>(target: string | EventTargetSpec, event: string, payload?: T): Promise<void> {
-  dispatch(event, payload, targetLabel(target));
+  checkName(event);
+  dispatch(event, payload, toSpec(target));
 }

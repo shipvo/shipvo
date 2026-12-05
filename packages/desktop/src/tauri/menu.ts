@@ -1,4 +1,5 @@
-import { host, nextId, state, toHostAccelerator, windowId } from "./_host.ts";
+import { host, logEvent, nextId, state, toHostAccelerator, windowId } from "./_host.ts";
+import { getName } from "./app.ts";
 import type { MenuItem as HostMenuItem } from "../types.ts";
 import { LogicalPosition, PhysicalPosition, Position } from "./dpi.ts";
 
@@ -47,6 +48,8 @@ abstract class Entry {
     this.id = id ?? `tauri-item-${nextId()}`;
   }
   abstract toHost(withClick: boolean): HostMenuItem;
+  /** Release the native item. Nothing to free here. */
+  async close(): Promise<void> {}
   protected touch(): void {
     root(this)?.resync();
   }
@@ -320,16 +323,23 @@ export class Menu extends Container {
   static async new(opts?: MenuOptions): Promise<Menu> {
     return new Menu(opts);
   }
-  /** A small standard menu: File, Edit and Window. */
+  /** The standard menu for the simulated OS: macOS has an app menu, Windows has File, Linux has no File and keeps About in Help. */
   static async default(): Promise<Menu> {
+    const os = host().os;
+    const name = await getName();
     const p = (item: PredefinedName) => new PredefinedMenuItem({ item });
-    return new Menu({
-      items: [
-        new Submenu({ text: "File", items: [p("CloseWindow"), p("Quit")] }),
-        new Submenu({ text: "Edit", items: [p("Undo"), p("Redo"), p("Separator"), p("Cut"), p("Copy"), p("Paste"), p("SelectAll")] }),
-        new Submenu({ text: "Window", items: [p("Minimize"), p("Maximize")] }),
-      ],
-    });
+    const edit = new Submenu({ text: "Edit", items: [p("Undo"), p("Redo"), p("Separator"), p("Cut"), p("Copy"), p("Paste"), p("SelectAll")] });
+    const view = new Submenu({ text: "View", items: [p("Fullscreen")] });
+    const win = new Submenu({ text: "Window", items: [p("Minimize"), p("Maximize"), p("Separator"), p("CloseWindow")] });
+    const about = new PredefinedMenuItem({ item: { About: null }, text: `About ${name}` });
+    if (os === "mac") {
+      const appMenu = new Submenu({ text: name, items: [about, p("Separator"), p("Services"), p("Separator"), p("Hide"), p("HideOthers"), p("ShowAll"), p("Separator"), p("Quit")] });
+      return new Menu({ items: [appMenu, new Submenu({ text: "File", items: [p("CloseWindow")] }), edit, view, win] });
+    }
+    if (os === "windows") {
+      return new Menu({ items: [new Submenu({ text: "File", items: [p("CloseWindow"), p("Quit")] }), edit, view, win, new Submenu({ text: "Help", items: [about] })] });
+    }
+    return new Menu({ items: [edit, view, win, new Submenu({ text: "Help", items: [about] })] });
   }
   toHost(withClick: boolean): HostMenuItem {
     return { id: this.id, type: "submenu", submenu: this.hostItems(withClick) };
@@ -341,13 +351,28 @@ export class Menu extends Container {
     if (prev && prev !== this) prev.applied = null;
     st.activeMenu = this;
     this.applied = { app: true };
+    if (host().os === "mac" && this.children.some((c) => !(c instanceof Submenu))) {
+      // The global menu bar on macOS can hold submenus only.
+      logEvent("menu.warning", { reason: "top-level items of the macOS application menu must be submenus" });
+    }
     host().menu.setApplicationMenu(this.hostItems());
     return prev && prev !== this ? prev : null;
   }
+  /** Not supported on macOS in real Tauri (the menu bar is global). Logged and left unchanged there. */
   async setAsWindowMenu(window?: { label: string }): Promise<Menu | null> {
+    if (host().os === "mac") {
+      logEvent("plugin.unsupported", { plugin: "menu", function: "setAsWindowMenu", note: "macOS has one global menu bar" });
+      return null;
+    }
     const label = window?.label ?? windowId();
     this.applied = { window: label };
     host().windows.setMenu(label, this.hostItems());
+    return null;
+  }
+  async removeAsWindowMenu(window?: { label: string }): Promise<Menu | null> {
+    const label = window?.label ?? windowId();
+    if (host().os !== "mac") host().windows.setMenu(label, null);
+    if (this.applied && "window" in this.applied) this.applied = null;
     return null;
   }
   async removeAsAppMenu(): Promise<Menu | null> {
