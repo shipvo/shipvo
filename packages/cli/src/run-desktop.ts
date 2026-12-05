@@ -2,7 +2,7 @@
 // (window chrome, menu bar, taskbar or dock, tray) in a browser tab, and let an agent drive it over the agent channel.
 // The phone twin is run.ts. No Electron binary, no Rust toolchain.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,7 +10,7 @@ import { loadConfig } from "./config.js";
 import { DESKTOP_OSES, NODE_TOO_OLD, OS_LABEL, loadStripTypes, locateDesktopPackages, startDesktopServer, type DesktopServer } from "./run-desktop-server.js";
 import type { DesktopOS } from "./run-desktop-bridge.js";
 import { ensureShipvoIgnored, openBrowser } from "./run.js";
-import { portFree, watchAndRebuild } from "./sim.js";
+import { portFree, resilientWatch, watchAndRebuild } from "./sim.js";
 
 export type DesktopRunOptions = { os: DesktopOS; open: boolean; port?: number; dir?: string; build?: string; main?: string; noMain: boolean };
 
@@ -210,15 +210,14 @@ export function isMainSource(mainFile: string, changed: string): boolean {
 /** Watches the project for saves to the main-process files and calls `onChange` (debounced). Returns a stop function. */
 export function watchMain(projectDir: string, mainFile: string, onChange: () => void, debounceMs = 300): () => void {
   let timer: NodeJS.Timeout | undefined; let closed = false;
-  const w = watch(projectDir, { recursive: true }, (_ev, file) => {
-    if (closed || !file) return;
-    const rel = String(file);
+  // Survives an install churning node_modules (the build watcher logs watcher trouble).
+  const unwatch = resilientWatch(projectDir, (rel) => {
+    if (closed || !rel) return;
     if (rel.split(/[\\/]/).some((s) => s === "node_modules" || s === ".shipvo" || s === ".git")) return;
     if (!isMainSource(mainFile, join(projectDir, rel))) return;
     clearTimeout(timer); timer = setTimeout(onChange, debounceMs);
   });
-  w.on("error", () => { /* the build watcher reports watcher trouble */ });
-  return () => { closed = true; clearTimeout(timer); w.close(); };
+  return () => { closed = true; clearTimeout(timer); unwatch(); };
 }
 
 const readName = (dir: string): { name: string; appId: string } => {
@@ -286,9 +285,9 @@ export async function startDesktopRun(o: DesktopRunOptions, projectDir: string =
     console.error("Watching for changes: the desktop reloads when you save.");
   } else {
     let t: NodeJS.Timeout | undefined;
-    const w = watch(dir, { recursive: true }, () => { clearTimeout(t); t = setTimeout(() => s.notify({ type: "reload" }), 200); });
-    w.on("error", () => w.close());
-    stops.push(() => { clearTimeout(t); w.close(); });
+    const reload = () => { clearTimeout(t); t = setTimeout(() => s.notify({ type: "reload" }), 200); };
+    const unwatch = resilientWatch(dir, reload, { onRecover: reload });
+    stops.push(() => { clearTimeout(t); unwatch(); });
   }
   if (runner && mainFile) stops.push(watchMain(projectDir, mainFile, () => { console.error("Main process changed, restarting it…"); void runner.restart(); }));
   return {

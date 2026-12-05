@@ -38,6 +38,33 @@ const IGNORED = new Set(["node_modules", "sim-dist", ".shipvo", ".git", ".expo",
 /** True if a path (relative to the project) is inside a folder that never triggers a rebuild. */
 export const ignoredPath = (rel: string) => rel.split(/[\\/]/).some((seg) => IGNORED.has(seg));
 
+/**
+ * A recursive watch that survives the folder changing under it. Node's recursive watcher on Linux
+ * walks the whole tree, so a package manager creating and deleting temp folders in node_modules
+ * (pnpm's `<pkg>_tmp_<n>`) makes it fail with ENOENT. It is started again after a short pause, and
+ * `onRecover` runs so a save made in the gap is not lost. Returns a function that stops watching.
+ */
+export function resilientWatch(dir: string, onEvent: (file: string | null) => void, opts: { log?: (line: string) => void; onRecover?: () => void } = {}): () => void {
+  let closed = false; let w: ReturnType<typeof watch> | undefined; let retry: NodeJS.Timeout | undefined; let fails = 0;
+  const again = (e: Error) => {
+    try { w?.close(); } catch { /* already closed */ }
+    w = undefined;
+    if (closed) return;
+    fails++;
+    if (fails === 1 || fails % 10 === 0) opts.log?.(`file watcher stopped (${String(e?.message ?? e).split("\n")[0]}); watching again in a moment`);
+    retry = setTimeout(open, Math.min(500 * fails, 5000));
+  };
+  function open() {
+    if (closed) return;
+    try { w = watch(dir, { recursive: true }, (_ev, file) => { if (!closed) onEvent(file == null ? null : String(file)); }); }
+    catch (e) { again(e as Error); return; }
+    w.on("error", (e) => again(e as Error));
+    if (fails) { fails = 0; opts.log?.("Watching for changes again."); opts.onRecover?.(); }
+  }
+  open();
+  return () => { closed = true; clearTimeout(retry); try { w?.close(); } catch { /* closed */ } };
+}
+
 /** Turns a build error into a short plain message. Unknown errors keep their first line only. */
 export function friendlyBuildError(message: string, verbose = false): string {
   if (verbose) return `build failed, still serving the last good build: ${message}`;
@@ -68,16 +95,17 @@ export function watchAndRebuild(opts: { dir: string; build: () => Promise<void>;
     running = false;
     if (again && !closed) { again = false; onStart?.(); void run(); }
   };
-  const w = watch(dir, { recursive: true }, (_ev, file) => {
-    if (closed || (file && ignoredPath(String(file)))) return;
+  const kick = () => {
+    if (closed) return;
     // Say right away that the save was seen, once per rebuild.
     if (!announced) { announced = true; log("Rebuilding..."); onStart?.(); }
     clearTimeout(timer);
     timer = setTimeout(() => void run(), debounceMs);
-  });
-  const stop = () => { closed = true; clearTimeout(timer); w.close(); };
-  w.on("error", (e) => { log(`file watcher failed, no longer watching: ${(e as Error).message}`); stop(); });
-  return stop;
+  };
+  // A watcher that fails (an install churning node_modules) comes back and rebuilds once, so the
+  // desktop never sticks on an old build.
+  const unwatch = resilientWatch(dir, (file) => { if (!closed && !(file && ignoredPath(file))) kick(); }, { log, onRecover: kick });
+  return () => { closed = true; clearTimeout(timer); unwatch(); };
 }
 
 /** Arguments for `npx`: the web export. The first build clears the Metro cache; warm rebuilds keep it. */
