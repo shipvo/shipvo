@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Notes</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px}textarea{display:block;width:100%;height:160px;margin:8px 0}button{margin-right:6px}</style></head>
+<body>
+<h1>Notes</h1>
+<p id="platform"></p>
+<textarea id="text" aria-label="Note text">Hello from the note.</textarea>
+<button id="open">Open…</button>
+<button id="save">Save as…</button>
+<button id="ask">Delete note</button>
+<button id="notify">Remind me</button>
+<p id="status" role="status"></p>
+<script type="module">
+import { desktop } from "/__shipvo/desktop/index.ts";
+const $ = (id) => document.getElementById(id), status = (t) => { $("status").textContent = t; };
+$("platform").textContent = "Running on " + desktop.platform;
+async function save() {
+  const p = await desktop.dialog.save({ title: "Save note", defaultPath: desktop.paths.join(desktop.paths.get("documents"), "note.txt") });
+  if (!p) return status("Save cancelled");
+  desktop.fs.writeFile(p, $("text").value); status("Saved " + p);
+}
+$("save").onclick = save;
+$("open").onclick = async () => {
+  const p = await desktop.dialog.open({ title: "Open note", defaultPath: desktop.paths.get("documents"), properties: ["openFile"] });
+  if (!p) return status("Open cancelled");
+  $("text").value = desktop.fs.readFile(p[0], "utf8"); status("Opened " + p[0]);
+};
+$("ask").onclick = async () => {
+  const r = await desktop.dialog.message({ type: "question", message: "Delete this note?", buttons: ["Delete", "Cancel"], cancelId: 1 });
+  status(r.response === 0 ? "Deleted" : "Kept"); if (r.response === 0) $("text").value = "";
+};
+$("notify").onclick = () => { desktop.notifications.show({ title: "Reminder", body: "Check your note" }); status("Reminder set"); };
+desktop.menu.setApplicationMenu([
+  { label: "File", submenu: [
+    { label: "Save", accelerator: "CmdOrCtrl+S", click: save },
+    { type: "separator" },
+    { label: "Quit", accelerator: "CmdOrCtrl+Q", click: () => status("Quit asked") },
+  ] },
+  { label: "Edit", submenu: [{ label: "Clear", click: () => { $("text").value = ""; status("Cleared"); } }] },
+]);
+</script>
+</body>
+</html>

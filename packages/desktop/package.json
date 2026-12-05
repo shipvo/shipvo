@@ -12,7 +12,8 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "vitest run --config vitest.config.mjs"
   },
   "peerDependencies": {
     "vite": "*"
@@ -54,5 +55,9 @@
     "./vite": "./vite.mjs",
     "./tauri/*": "./src/tauri/*.ts",
     "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0",
+    "vitest": "^2.1.4"
   }
 }

@@ -222,6 +222,9 @@ importers:
       '@noble/hashes':
         specifier: ^1.5.0
         version: 1.8.0
+      '@shipvo/desktop':
+        specifier: workspace:^
+        version: link:../desktop
       '@shipvo/schema':
         specifier: workspace:*
         version: link:../schema
@@ -256,6 +259,19 @@ importers:
       '@shipvo/cli':
         specifier: workspace:^
         version: link:../cli
+
+  packages/desktop:
+    dependencies:
+      vite:
+        specifier: '*'
+        version: 5.4.21(@types/node@22.20.5)(lightningcss@1.33.0)(terser@5.51.2)
+    devDependencies:
+      playwright:
+        specifier: 1.63.0
+        version: 1.63.0
+      vitest:
+        specifier: ^2.1.4
+        version: 2.1.9(@types/node@22.20.5)(lightningcss@1.33.0)(terser@5.51.2)
 
   packages/device:
     dependencies:
