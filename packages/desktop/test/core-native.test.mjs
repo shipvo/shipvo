@@ -261,7 +261,7 @@ function fakeField(value, start, end) {
 }
 const framed = (t, id = "main") => { const fr = t.host.windows.frameOf(id); fr.load(); return fr.contentWindow; };
 
-test("D45: copy, cut, paste, delete and select all use the simulated clipboard and the focused window's field", () => {
+test("D45: the menu's copy, cut, paste, delete and select all use the simulated clipboard and the focused window's field; the keyboard shortcuts stay the browser's", () => {
   const t = makeHost({ os: "linux" });
   t.host.windows.create({ id: "main" }); const cw = framed(t);
   const field = fakeField("hello world", 0, 5); cw.document.activeElement = field;
@@ -275,7 +275,8 @@ test("D45: copy, cut, paste, delete and select all use the simulated clipboard a
   t.host.menu.click(["Edit", "Delete"]); assert.equal(field.value, "world");
   t.host.menu.click(["Edit", "Select All"]); assert.equal(field.selected, true); assert.equal(field.selectionEnd, 5);
   field.selectionStart = field.selectionEnd = 0;
-  t.key("v", { ctrlKey: true }); assert.equal(field.value, "bigworld");
+  // Ctrl+V is left to the browser (it reaches the real clipboard): not cancelled, not pasted by the host.
+  const ev = t.key("v", { ctrlKey: true, preventDefault() { this.prevented = true; } }); assert.equal(ev.prevented, undefined); assert.equal(field.value, "world");
 });
 
 test("D45: undo and redo ask the document; contenteditable paste inserts text", () => {

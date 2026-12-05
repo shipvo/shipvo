@@ -10,6 +10,9 @@ import { installSystemLayer } from "../system/index.ts";
 import type { SystemHooks } from "../system/index.ts";
 import { eventKey, matchesEvent, parseAccelerator, canonicalAccelerator } from "./accel.ts";
 import { defaultChrome } from "./default-chrome.ts";
+
+/** Edit roles whose keyboard shortcut is left to the browser, which can reach the real clipboard. */
+const NATIVE_EDIT_ROLES = new Set(["copy", "cut", "paste", "pasteandmatchstyle", "selectall", "undo", "redo"]);
 import { fileDialog, messageBox } from "./dialogs.ts";
 import type { DialogCtx, DialogRecord } from "./dialogs.ts";
 import { clear, css, elementFromHtml, h, layoutSize, scaleOf, toLocal } from "./dom.ts";
@@ -369,6 +372,14 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     try {
       const d = cw.document;
       d.addEventListener("keydown", onKey as EventListener);
+      // Keyboard copy, cut and paste are the browser's own (so text from the real computer pastes in).
+      // The simulated clipboard follows them, so the app's clipboard.readText() sees the same text.
+      const mirror = (e: Event) => {
+        const ce = e as ClipboardEvent;
+        const t = ce.type === "paste" ? ce.clipboardData?.getData("text/plain") ?? "" : selectionText({ cw, d });
+        if (t) { clip = t; keepClip(); record(ce.type === "paste" ? "clipboard.paste" : "clipboard.write", { length: t.length, via: "keyboard" }); }
+      };
+      d.addEventListener("copy", mirror, true); d.addEventListener("cut", mirror, true); d.addEventListener("paste", mirror, true);
       d.addEventListener("pointerdown", () => focus(w.id));
       d.addEventListener("click", ((e: Event) => onFileInputClick(w, cw as Window, e)) as EventListener, true);
       if (!w.titleExplicit && d.title && d.title !== w.title) setTitle(w.id, d.title, false);
@@ -988,6 +999,9 @@ export function createDesktopHost(opts: CreateDesktopHostOptions): DesktopHost {
     if (hit) { e.preventDefault?.(); record("shortcut.press", { accelerator: hit.accel, via: "shortcut" }); hit.cb(); return; }
     for (const m of [currentMenu(), fullAppMenu()]) {
       const r = m ? findByEvent(m, ev, state.os) : null;
+      // An Edit role with no click of its own (Ctrl+C/X/V/A/Z) is left to the browser: it reaches the real
+      // system clipboard, which script cannot read. Only the menu click goes through the simulated one.
+      if (r && !r.item.click && NATIVE_EDIT_ROLES.has(String(r.item.role ?? "").toLowerCase())) { record("shortcut.press", { accelerator: r.item.accelerator ?? null, via: "native", path: r.path }); return; }
       if (r) { e.preventDefault?.(); record("shortcut.press", { accelerator: r.item.accelerator ?? null, via: "menu", path: r.path }); activateItem(r.item, r.siblings, r.path); return; }
     }
     if (systemShortcut(e)) return;

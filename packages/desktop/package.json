@@ -1,6 +1,6 @@
 {
   "name": "@shipvo/desktop",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "type": "module",
   "license": "Apache-2.0",
   "description": "A simulated desktop for Shipvo: windows, menus, file dialogs, tray, notifications and a file system drawn in the browser, with stand-ins for the Electron and Tauri APIs, so AI agents can run and test a desktop app's web build on Windows, macOS and Linux skins with no desktop runtime.",
@@ -43,7 +43,7 @@
   },
   "publishConfig": {
     "access": "public",
-    "provenance": true
+    "provenance": false
   },
   "exports": {
     ".": "./src/index.ts",
