@@ -20,6 +20,10 @@
       "types": "./frame.d.mts",
       "default": "./frame.mjs"
     },
+    "./desktop-frame.mjs": {
+      "types": "./desktop-frame.d.mts",
+      "default": "./desktop-frame.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -56,6 +60,8 @@
     "nav.mjs",
     "update.mjs",
     "frame.d.mts",
+    "desktop-frame.mjs",
+    "desktop-frame.d.mts",
     "mock-rules.mjs",
     "inbox.mjs",
     "screen-rules.mjs",

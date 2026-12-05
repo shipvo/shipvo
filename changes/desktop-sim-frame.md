@@ -1,0 +1,2 @@
+- `@shipvo/sim`: new `@shipvo/sim/desktop-frame.mjs` draws Windows-like, macOS-like and Linux-like desktops in light and dark: window frames, global and in-window menus, taskbar, dock and top panel, tray, clock, message and file dialogs, menus and toasts, all from one stylesheet.
+- Migration: none; new export.
