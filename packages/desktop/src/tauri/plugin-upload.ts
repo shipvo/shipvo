@@ -2,9 +2,12 @@ import { unsupported } from "./_unsupported.ts";
 
 export type ProgressHandler = (progress: { progress: number; total: number }) => void;
 
-export async function download(_url: string, _filePath: string, _progress?: ProgressHandler, _headers?: Map<string, string>): Promise<void> {
-  return unsupported("upload", "download");
+/** Calls the mock `upload:download`; without one it rejects and logs `plugin.unsupported`. */
+export async function download(url: string, filePath: string, _progress?: ProgressHandler, headers?: Map<string, string>): Promise<void> {
+  await unsupported("upload", "download", { url, filePath, headers: headers ? Object.fromEntries(headers) : {} });
 }
-export async function upload(_url: string, _filePath: string, _progress?: ProgressHandler, _headers?: Map<string, string>): Promise<string> {
-  return unsupported("upload", "upload");
+
+/** Calls the mock `upload:upload` (it returns the response body); without one it rejects and logs `plugin.unsupported`. */
+export async function upload(url: string, filePath: string, _progress?: ProgressHandler, headers?: Map<string, string>): Promise<string> {
+  return unsupported<string>("upload", "upload", { url, filePath, headers: headers ? Object.fromEntries(headers) : {} });
 }

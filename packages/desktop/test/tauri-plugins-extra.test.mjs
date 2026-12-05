@@ -333,6 +333,42 @@ test("plugins the simulator cannot run reject, log plugin.unsupported, and never
   assert.deepEqual(kinds, ["websocket", "upload", "upload", "sql", "stronghold"]);
 });
 
+test("unsupported plugins use a <plugin>:<fn> mock when one is registered, and name the key when not", async () => {
+  const h = install("linux");
+  mocks.clearCommands();
+  await assert.rejects(sql.default.load("sqlite:a.db"), (e) => /"sql:load"/.test(e));
+  await assert.rejects(upload.download("https://x.test/f", "/tmp/f"), (e) => /"upload:download"/.test(e));
+  assert.equal(h.log().filter((e) => e.kind === "plugin.unsupported").at(-1).detail.mock, "upload:download");
+  mocks.registerCommands({
+    "sql:load": ({ path }) => ({ opened: path }),
+    "sql:select": ({ query, bindValues }) => [{ q: query, n: bindValues.length }],
+    "sql:execute": () => ({ rowsAffected: 2, lastInsertId: 5 }),
+    "stronghold:load": ({ path, password }) => { if (password !== "pw") throw new Error("bad password"); return null; },
+    "stronghold:save": () => undefined,
+    "upload:upload": ({ url }) => `uploaded to ${url}`,
+    "upload:download": ({ filePath }) => { h.fs.writeFile(filePath, "data"); },
+    "websocket:connect": ({ url }) => ({ url }),
+    "websocket:send": ({ message }) => { if (message === "boom") throw "nope"; },
+  });
+  const db = await sql.default.load("sqlite:a.db");
+  assert.ok(db instanceof sql.default);
+  assert.deepEqual(await db.select("select 1", [1, 2]), [{ q: "select 1", n: 2 }]);
+  assert.deepEqual(await db.execute("insert"), { rowsAffected: 2, lastInsertId: 5 });
+  await assert.rejects(strong.Stronghold.load("v.hold", "wrong"), (e) => e === "bad password");
+  const sh = await strong.Stronghold.load("v.hold", "pw");
+  await sh.save();
+  assert.equal(await upload.upload("https://x.test/u", "/tmp/f"), "uploaded to https://x.test/u");
+  await upload.download("https://x.test/f", "/home/me/Documents/dl.txt");
+  assert.equal(h.fs.readFile("/home/me/Documents/dl.txt", "utf8"), "data");
+  const sock = await ws.default.connect("wss://x.test");
+  await sock.send("hi");
+  await assert.rejects(sock.send("boom"), (e) => e === "nope");
+  assert.ok(h.log().some((e) => e.kind === "invoke.call" && e.detail.command === "sql:select"));
+  // app and updater use the same helper
+  await assert.rejects(updater.check().then(() => new updater.Update().download()), (e) => /"updater:Update.download"/.test(e));
+  mocks.clearCommands();
+});
+
 test("os arch values and global shortcut ids", async () => {
   install("mac");
   assert.equal(os.arch(), "aarch64");
