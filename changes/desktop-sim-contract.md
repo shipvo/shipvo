@@ -1,0 +1,1 @@
+- Desktop simulator: design contract (`docs/design/desktop-sim.md`) and the `@shipvo/desktop` package scaffold.

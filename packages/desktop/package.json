@@ -1,0 +1,58 @@
+{
+  "name": "@shipvo/desktop",
+  "version": "0.0.1",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "A simulated desktop for Shipvo: windows, menus, file dialogs, tray, notifications and a file system drawn in the browser, with stand-ins for the Electron and Tauri APIs, so AI agents can run and test a desktop app's web build on Windows, macOS and Linux skins with no desktop runtime.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src",
+    "vite.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "vite": "*"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "shipvo",
+    "desktop",
+    "electron",
+    "tauri",
+    "simulator",
+    "windows",
+    "macos",
+    "linux",
+    "testing",
+    "ai-agents"
+  ],
+  "homepage": "https://github.com/shipvo/shipvo#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shipvo/shipvo.git",
+    "directory": "packages/desktop"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./host": "./src/host/index.ts",
+    "./types": "./src/types.ts",
+    "./electron": "./src/electron/index.ts",
+    "./electron/main": "./src/electron/main.ts",
+    "./main-host": "./src/main-host/index.ts",
+    "./vite": "./vite.mjs",
+    "./tauri/*": "./src/tauri/*.ts",
+    "./package.json": "./package.json"
+  }
+}
