@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Tauri notes</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px}textarea{display:block;width:100%;height:120px;margin:8px 0}button{margin:0 6px 6px 0}</style></head>
+<body>
+<h1>Tauri notes</h1>
+<p id="platform"></p>
+<textarea id="text" aria-label="Note text">Tauri note</textarea>
+<button id="save">Save as…</button>
+<button id="open">Open…</button>
+<button id="ask">Delete note</button>
+<button id="greet">Greet (mocked command)</button>
+<button id="missing">Call unmocked command</button>
+<button id="notify">Remind me</button>
+<button id="store">Remember theme</button>
+<button id="title">Rename window</button>
+<button id="copy">Copy note</button>
+<p id="status" role="status"></p>
+<script type="module">
+import { invoke } from "/__shipvo/desktop/tauri/core.ts";
+import { registerCommands } from "/__shipvo/desktop/tauri/mocks.ts";
+import { open, save, ask } from "/__shipvo/desktop/tauri/plugin-dialog.ts";
+import { readTextFile, writeTextFile, exists, BaseDirectory } from "/__shipvo/desktop/tauri/plugin-fs.ts";
+import { platform } from "/__shipvo/desktop/tauri/plugin-os.ts";
+import { documentDir, join } from "/__shipvo/desktop/tauri/path.ts";
+import { getCurrentWindow } from "/__shipvo/desktop/tauri/window.ts";
+import { listen, emit } from "/__shipvo/desktop/tauri/event.ts";
+import { isPermissionGranted, requestPermission, sendNotification } from "/__shipvo/desktop/tauri/plugin-notification.ts";
+import { writeText, readText } from "/__shipvo/desktop/tauri/plugin-clipboard-manager.ts";
+import { load } from "/__shipvo/desktop/tauri/plugin-store.ts";
+
+const $ = (id) => document.getElementById(id), status = (t) => { $("status").textContent = t; };
+const run = (id, fn) => { $(id).onclick = () => Promise.resolve().then(fn).catch((e) => status("Error: " + (e && e.message || e))); };
+registerCommands({ greet: ({ name }) => `Hello, ${name}!` });
+$("platform").textContent = "Running on " + platform();
+await listen("note-saved", (e) => status("Saved " + e.payload.path));
+
+run("save", async () => {
+  const p = await save({ title: "Save note", defaultPath: await join(await documentDir(), "tauri-note.txt") });
+  if (!p) return status("Save cancelled");
+  await writeTextFile(p, $("text").value); await emit("note-saved", { path: p });
+});
+run("open", async () => {
+  const p = await open({ title: "Open note", defaultPath: await documentDir(), multiple: false });
+  if (!p) return status("Open cancelled");
+  $("text").value = await readTextFile(p); status("Opened " + p);
+});
+run("ask", async () => { status((await ask("Delete this note?", { title: "Notes", kind: "warning" })) ? "Deleted" : "Kept"); });
+run("greet", async () => status(await invoke("greet", { name: "Awing" })));
+run("missing", async () => status(await invoke("export_pdf", {})));
+run("notify", async () => {
+  if (!(await isPermissionGranted())) await requestPermission();
+  sendNotification({ title: "Reminder", body: "Check your note" }); status("Reminder set");
+});
+run("store", async () => {
+  const s = await load("settings.json"); await s.set("theme", "dark"); await s.save();
+  await writeTextFile("probe.txt", "x", { baseDir: BaseDirectory.AppData });
+  status("Stored " + (await s.get("theme")) + ", probe " + (await exists("probe.txt", { baseDir: BaseDirectory.AppData })));
+});
+run("title", async () => { await getCurrentWindow().setTitle("Renamed by Tauri"); status("Title is " + (await getCurrentWindow().title())); });
+run("copy", async () => { await writeText($("text").value); status("Clipboard has " + (await readText())); });
+globalThis.__appReady = true;
+</script>
+</body>
+</html>

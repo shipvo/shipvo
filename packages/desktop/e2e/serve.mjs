@@ -12,7 +12,7 @@ const SRC = join(here, "..", "src");
 const FRAME = join(here, "..", "..", "sim", "desktop-frame.mjs");
 const APP = join(here, "fixture-app");
 
-const page = (os, dark) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Desktop e2e</title>
+const page = (os, dark, app) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Desktop e2e</title>
 <style>html,body{margin:0}</style><style id="frame-css"></style></head><body>
 <div id="mount"></div>
 <script type="module">
@@ -24,7 +24,7 @@ const f = renderDesktop({ os, dark, app: "Notes" });
 document.getElementById("frame-css").textContent = f.css;
 document.getElementById("mount").innerHTML = f.html;
 const root = document.querySelector('[data-part="desktop"]');
-const host = createDesktopHost({ root, os, dark, app: "Notes", chrome: desktopChrome, appUrl: "/app/" });
+const host = createDesktopHost({ root, os, dark, app: "Notes", chrome: desktopChrome, appUrl: ${JSON.stringify("/app/" + app)} });
 globalThis.__SHIPVO_DESKTOP_HOST__ = host;
 host.windows.create({ id: "main", title: "Notes", width: 720, height: 480, x: 120, y: 80 });
 globalThis.__ready = true;
@@ -40,7 +40,7 @@ export function startServer() {
     const url = new URL(req.url, "http://127.0.0.1");
     const send = (code, type, body) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
     try {
-      if (url.pathname === "/") return send(200, "text/html; charset=utf-8", page(url.searchParams.get("os") || "windows", url.searchParams.get("dark") === "1"));
+      if (url.pathname === "/") return send(200, "text/html; charset=utf-8", page(url.searchParams.get("os") || "windows", url.searchParams.get("dark") === "1", /^[a-z0-9-]+.html$/.test(url.searchParams.get("app") || "") ? url.searchParams.get("app") : ""));
       if (url.pathname === "/__shipvo/desktop-frame.mjs") return send(200, "text/javascript", readFileSync(FRAME));
       if (url.pathname.startsWith("/__shipvo/desktop/")) {
         const file = inside(SRC, decodeURIComponent(url.pathname.slice("/__shipvo/desktop/".length)));
