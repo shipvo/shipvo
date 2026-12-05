@@ -1,0 +1,3 @@
+- `@shipvo/desktop`: the simulated desktop for Windows, macOS and Linux. `createDesktopHost` (from `@shipvo/desktop/host`) draws windows, the in-window menu or mac menu bar, taskbar or dock, tray, file dialogs, message boxes, context menus and toasts as DOM, with a simulated file system, clipboard, shortcuts, theme and a log where every entry is marked simulated.
+- `@shipvo/desktop`: `desktop`, `hostOf` and `windowIdOf` give an app the host of the page it runs in, bound to its own window.
+- Migration: none; new package.
