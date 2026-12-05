@@ -126,23 +126,53 @@ const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
 const NEUTRALISED = ["config", "configResolved", "configureServer", "buildStart", "buildEnd", "closeBundle", "writeBundle", "generateBundle", "transform", "resolveId", "load", "handleHotUpdate"];
 // Plugins that build an Electron app's main and preload files with Vite. Their output is not used in the simulator.
 const ELECTRON_BUILDER = /^vite-plugin-electron(?!-renderer)|^electron-(?:main|preload)|^vite-electron|:electron-(?:main|preload)/;
-/** The permission identifiers in `src-tauri/capabilities/*.json`, or null when the project has none. */
+/**
+ * The permissions in `src-tauri/capabilities/*.json`, or null when the project has none. A plain permission stays a string;
+ * an object permission (`{ identifier, allow, deny }`, an fs scope) is passed through unchanged. Duplicates are dropped:
+ * a string by value, an object when the same identifier and scope were already seen.
+ */
 export function readTauriCapabilities(root) {
   const dir = path.join(root, "src-tauri", "capabilities");
   if (!fs.existsSync(dir)) return null;
-  const ids = new Set();
+  const out = [];
+  const seen = new Set();
   for (const name of fs.readdirSync(dir).sort()) {
     if (!name.endsWith(".json")) continue;
     let json;
     try { json = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch { continue; }
     for (const doc of Array.isArray(json) ? json : [json]) {
       for (const p of doc?.permissions ?? []) {
-        const id = typeof p === "string" ? p : p?.identifier;
-        if (typeof id === "string") ids.add(id);
+        const key = typeof p === "string" ? "s:" + p : p && typeof p.identifier === "string" ? "o:" + JSON.stringify(p) : null;
+        if (key === null || seen.has(key)) continue;
+        seen.add(key);
+        out.push(p);
       }
     }
   }
-  return [...ids];
+  return out;
+}
+
+/** What the app can read from `src-tauri/tauri.conf.json` (and the version of `@tauri-apps/api` in package.json), or null. */
+export function readTauriConfig(root) {
+  const file = path.join(root, "src-tauri", "tauri.conf.json");
+  if (!fs.existsSync(file)) return null;
+  let conf;
+  try { conf = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+  const cfg = {};
+  const str = (v) => (typeof v === "string" && v ? v : undefined);
+  const identifier = str(conf.identifier) ?? str(conf.tauri?.bundle?.identifier);
+  const productName = str(conf.productName) ?? str(conf.package?.productName);
+  const version = str(conf.version) ?? str(conf.package?.version);
+  if (identifier) cfg.identifier = identifier;
+  if (productName) cfg.productName = productName;
+  if (version) cfg.version = version;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    const v = str({ ...pkg.devDependencies, ...pkg.dependencies }["@tauri-apps/api"]);
+    const m = v && /(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/.exec(v);
+    if (m) cfg.tauriVersion = m[1];
+  } catch { /* no package.json */ }
+  return cfg;
 }
 const normalize = (p) => p.replace(/\\/g, "/");
 
@@ -167,6 +197,7 @@ export function shipvoDesktop(options = {}) {
   let preloadFile = null;
   let mocksFile = null;
   let capabilities = null;
+  let tauriConf = null;
 
   const tauriFile = (name) => {
     const alias = name === "tauri" ? "core" : name;
@@ -189,6 +220,7 @@ export function shipvoDesktop(options = {}) {
       preloadFile = options.preload ? path.resolve(root, options.preload) : firstExisting(root, PRELOAD_CANDIDATES);
       mocksFile = options.mocks ? path.resolve(root, options.mocks) : firstExisting(root, MOCKS_CANDIDATES);
       capabilities = readTauriCapabilities(root);
+      tauriConf = readTauriConfig(root);
       // vite-plugin-electron style projects: leave their main/preload builds out.
       for (const plugin of config.plugins ?? []) {
         if (plugin === main || !plugin || typeof plugin.name !== "string" || !ELECTRON_BUILDER.test(plugin.name)) continue;
@@ -210,6 +242,7 @@ export function shipvoDesktop(options = {}) {
         const tags = [];
         // Tauri apps: the permissions the app declared, for the simulator's capability checks.
         if (capabilities) tags.push({ tag: "script", children: `globalThis.__SHIPVO_TAURI_CAPABILITIES__=${JSON.stringify(capabilities).replace(/</g, "\u003c")};`, injectTo: "head-prepend" });
+        if (tauriConf) tags.push({ tag: "script", children: `globalThis.__SHIPVO_TAURI_CONFIG__=${JSON.stringify(tauriConf).replace(/</g, "\u003c")};`, injectTo: "head-prepend" });
         for (const file of [preloadFile, mocksFile]) {
           if (!file) continue;
           const rel = normalize(path.relative(root, file));

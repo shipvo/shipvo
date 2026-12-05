@@ -1,0 +1,3 @@
+- Desktop simulator: real-browser tests for `shipvo run windows|mac|linux` with an Electron app (main process, IPC, dialogs, menus, tray, close veto, agent channel) in `packages/desktop/e2e/run.e2e.test.mjs`.
+- A main process can read and write the paths the simulated file dialogs return; those files are kept under `.shipvo/userData/fs` and mirrored into the simulated file system.
+- The Vite plugin passes the Tauri config (`src-tauri/tauri.conf.json`) and capability scopes to the app.

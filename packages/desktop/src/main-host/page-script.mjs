@@ -48,15 +48,17 @@ export function pageMain(g) {
     if (v === null) return null;
     if (anc.indexOf(v) >= 0) throw cloneError("A circular structure");
     var next = anc.concat([v]);
-    if (v instanceof Date) { tag[TAG] = "Date"; tag.v = v.getTime(); return tag; }
-    if (v instanceof RegExp) { tag[TAG] = "RegExp"; tag.source = v.source; tag.flags = v.flags; return tag; }
-    if (v instanceof Map) { tag[TAG] = "Map"; tag.v = Array.from(v).map(function (e) { return [encode(e[0], next), encode(e[1], next)]; }); return tag; }
-    if (v instanceof Set) { tag[TAG] = "Set"; tag.v = Array.from(v).map(function (e) { return encode(e, next); }); return tag; }
-    if (v instanceof ArrayBuffer) { tag[TAG] = "ArrayBuffer"; tag.b64 = b64(new Uint8Array(v)); return tag; }
+    // Values made in an app window belong to that window's realm, so `instanceof` would miss them: read the class tag instead.
+    var cls = Object.prototype.toString.call(v);
+    if (cls === "[object Date]") { tag[TAG] = "Date"; tag.v = v.getTime(); return tag; }
+    if (cls === "[object RegExp]") { tag[TAG] = "RegExp"; tag.source = v.source; tag.flags = v.flags; return tag; }
+    if (cls === "[object Map]") { tag[TAG] = "Map"; tag.v = Array.from(v).map(function (e) { return [encode(e[0], next), encode(e[1], next)]; }); return tag; }
+    if (cls === "[object Set]") { tag[TAG] = "Set"; tag.v = Array.from(v).map(function (e) { return encode(e, next); }); return tag; }
+    if (cls === "[object ArrayBuffer]") { tag[TAG] = "ArrayBuffer"; tag.b64 = b64(new Uint8Array(v)); return tag; }
     if (ArrayBuffer.isView(v)) { var n = v.constructor && v.constructor.name; tag[TAG] = "view"; tag.type = TYPED.indexOf(n) >= 0 ? n : "Uint8Array"; tag.b64 = b64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); return tag; }
-    if (v instanceof Error) { tag[TAG] = "Error"; tag.name = v.name; tag.message = v.message; return tag; }
+    if (cls === "[object Error]") { tag[TAG] = "Error"; tag.name = v.name; tag.message = v.message; return tag; }
     if (Array.isArray(v)) return v.map(function (e) { return encode(e, next); });
-    if (v instanceof Promise || v instanceof WeakMap || v instanceof WeakSet) throw cloneError("A " + v.constructor.name);
+    if (cls === "[object Promise]" || cls === "[object WeakMap]" || cls === "[object WeakSet]") throw cloneError("A " + cls.slice(8, -1));
     if (typeof v.nodeType === "number" && Object.getPrototypeOf(v) !== Object.prototype) throw cloneError("A DOM object");
     var out = {};
     Object.keys(v).forEach(function (k) { out[k] = encode(v[k], next); });
@@ -132,6 +134,7 @@ export function pageMain(g) {
   };
   function setMainUp(up) {
     mainUp = up;
+    try { var hh = host(); if (hh && typeof hh.setAppRunning === "function") hh.setAppRunning(up); } catch (e) {}
     channel.transport = up || cfg.expectMain ? transport : null;
     if (up) waiting.splice(0).forEach(function (f) { f(); });
     if (!up) { pending.forEach(function (p) { p.reject(new Error("the Electron main process stopped")); }); pending.clear(); }
@@ -255,6 +258,13 @@ export function pageMain(g) {
       case "shell.openExternal": return h.shell.openExternal(p.url).then(function () { return null; });
       case "shell.showItemInFolder": h.shell.showItemInFolder(p.path); return null;
       case "shell.openPath": return h.shell.openPath(p.path);
+      case "fs.read": {
+        var st = h.fs.stat(p.path);
+        if (!st || !st.isFile) return null;
+        var data = h.fs.readFile(p.path);
+        var bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+        return b64(bytes);
+      }
       case "shell.beep": h.shell.beep(); return null;
       case "shell.trashItem":
         h.record("shell.trashItem", { path: p.path });
@@ -298,6 +308,19 @@ export function pageMain(g) {
       }
       case "close.reply": { var cw = closeWaiting.get(m.id); if (cw) { closeWaiting.delete(m.id); cw(m.allow !== false); } return; }
       case "ipc.to": channel.deliver(m.windowId, m.channel, m.args || []); return;
+      case "fs.sync": {
+        var fh = host().fs;
+        try {
+          if (m.op === "mkdir") fh.mkdir(m.path, { recursive: true });
+          else if (m.op === "rm") { if (fh.exists(m.path)) fh.rm(m.path, { recursive: true }); }
+          else if (m.op === "write") {
+            var dir = m.path.replace(/[\\/][^\\/]*$/, "");
+            if (dir && !fh.exists(dir)) fh.mkdir(dir, { recursive: true });
+            fh.writeFile(m.path, unb64(m.b64 || ""));
+          }
+        } catch (e) {}
+        return;
+      }
       case "log": host().record(m.kind, m.detail || {}); return;
       case "req": {
         var reply = function (ok, v) { send(ok ? { t: "res", id: m.id, ok: true, result: v === undefined ? null : v } : { t: "res", id: m.id, ok: false, error: String((v && v.message) || v) }); };

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker, MessageChannel, receiveMessageOnPort } from "node:worker_threads";
 import { createHooks, nativeAddonError } from "./hooks.mjs";
 import { installFsConfinement } from "./confine.mjs";
+import { installSimFs } from "./simfs.mjs";
 
 const cfg = JSON.parse(process.env.SHIPVO_MAIN_HOST ?? "{}");
 delete process.env.SHIPVO_MAIN_HOST; // the token is not for the app
@@ -75,6 +76,25 @@ const connection = {
     return got ? got.message : null;
   },
 };
+
+// Paths of the simulated desktop (what a save dialog returns) map to real files under userData/fs/<os>, mirrored to the page.
+let fsSeq = 1e9; // request ids of our own, apart from the stand-in's
+installSimFs(fs, {
+  os: cfg.os, userData: cfg.userData,
+  mirror(op, p, data) {
+    const msg = { t: "fs.sync", op, path: p };
+    if (data) msg.b64 = Buffer.from(data).toString("base64");
+    connection.send(JSON.stringify(msg));
+  },
+  fetchFromPage(p) {
+    const id = fsSeq++;
+    const text = connection.sendSync(id, JSON.stringify({ t: "req", id, method: "fs.read", params: { path: p } }), 2000);
+    if (!text) return null;
+    const res = JSON.parse(text);
+    return res.ok && res.result ? Buffer.from(res.result, "base64") : null;
+  },
+});
+syncBuiltinESMExports();
 
 try {
   const standin = await import(standinUrl);

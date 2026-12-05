@@ -227,29 +227,31 @@ const readName = (dir: string): { name: string; appId: string } => {
   const n = basename(resolve(dir)); return { name: n, appId: n };
 };
 
-/** Returns the exit code. */
-export async function runDesktop(argv: string[]): Promise<number> {
-  if (argv.includes("--help") || argv.includes("-h")) { console.log(RUN_DESKTOP_USAGE); return 0; }
-  let o: DesktopRunOptions;
-  try { o = parseDesktopArgs(argv); } catch (e) { console.error((e as Error).message); return 2; }
+export type DesktopRun = { url: string; port: number; token: string; mainFile: string | undefined; close(): Promise<void>; server: DesktopServer; restartMain(): Promise<void> };
+
+/**
+ * Starts a desktop run in `projectDir` and returns once it is serving. Does not wait for Ctrl+C: `runDesktop` does that.
+ * Throws an Error with a plain message (and `exitCode`) for anything that stops the start.
+ */
+export async function startDesktopRun(o: DesktopRunOptions, projectDir: string = process.cwd()): Promise<DesktopRun> {
+  const fail = (m: string, exitCode = 1): never => { throw Object.assign(new Error(m), { exitCode }); };
   const strip = await loadStripTypes();
-  if (!strip) { console.error(NODE_TOO_OLD); return 1; }
+  if (!strip) return fail(NODE_TOO_OLD);
   let pkgs: ReturnType<typeof locateDesktopPackages>;
-  try { pkgs = locateDesktopPackages(); } catch (e) { console.error((e as Error).message); return 1; }
-  const projectDir = process.cwd();
+  try { pkgs = locateDesktopPackages([join(resolve(projectDir), "package.json"), import.meta.url]); } catch (e) { return fail((e as Error).message); }
   const { name, appId } = readName(projectDir);
   let mainFile: string | undefined;
-  try { mainFile = resolveMainFile(projectDir, o); } catch (e) { console.error((e as Error).message); return 2; }
-  if (o.port !== undefined && o.port !== 0 && !(await portFree(o.port))) { console.error(`Port ${o.port} is in use. Pass another --port <n>.`); return 1; }
+  try { mainFile = resolveMainFile(projectDir, o); } catch (e) { return fail((e as Error).message, 2); }
+  if (o.port !== undefined && o.port !== 0 && !(await portFree(o.port))) return fail(`Port ${o.port} is in use. Pass another --port <n>.`);
 
   let dir: string;
   if (o.dir) {
     dir = resolve(projectDir, o.dir);
-    if (!existsSync(join(dir, "index.html"))) { console.error(`--dir ${o.dir}: there is no index.html in that folder. Pass the folder of a built web app.`); return 1; }
+    if (!existsSync(join(dir, "index.html"))) return fail(`--dir ${o.dir}: there is no index.html in that folder. Pass the folder of a built web app.`);
   } else {
     dir = join(projectDir, DESKTOP_DIST);
     console.error(`Building ${name} for the simulated ${OS_LABEL[o.os]} desktop…`);
-    try { await buildDesktop(projectDir, o.build); } catch (e) { console.error((e as Error).message); return 1; }
+    try { await buildDesktop(projectDir, o.build); } catch (e) { return fail((e as Error).message); }
   }
   try { ensureShipvoIgnored(projectDir); } catch { /* read-only project: the session still works */ }
 
@@ -289,10 +291,21 @@ export async function runDesktop(argv: string[]): Promise<number> {
     stops.push(() => { clearTimeout(t); w.close(); });
   }
   if (runner && mainFile) stops.push(watchMain(projectDir, mainFile, () => { console.error("Main process changed, restarting it…"); void runner.restart(); }));
+  return {
+    url, port: s.port, token: s.token, mainFile, server: s,
+    restartMain: async () => { await runner?.restart(); },
+    close: async () => { for (const stop of stops) stop(); await runner?.stop(); await s.close(); },
+  };
+}
 
+/** Returns the exit code. */
+export async function runDesktop(argv: string[]): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(RUN_DESKTOP_USAGE); return 0; }
+  let o: DesktopRunOptions;
+  try { o = parseDesktopArgs(argv); } catch (e) { console.error((e as Error).message); return 2; }
+  let run: DesktopRun;
+  try { run = await startDesktopRun(o); } catch (e) { console.error((e as Error).message); return (e as { exitCode?: number }).exitCode ?? 1; }
   await new Promise<void>((done) => { for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, done); });
-  for (const stop of stops) stop();
-  await runner?.stop();
-  await s.close();
+  await run.close();
   return 0;
 }

@@ -1,0 +1,10 @@
+{
+  "name": "notes-electron-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A small Electron app used to prove the desktop simulator in a real browser.",
+  "main": "electron/main.js",
+  "dependencies": {
+    "electron": "^33.0.0"
+  }
+}

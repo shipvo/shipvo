@@ -190,15 +190,30 @@ test("Tauri capabilities become globalThis.__SHIPVO_TAURI_CAPABILITIES__ before 
   touch(root, "src-tauri/capabilities/default.json", JSON.stringify({ identifier: "default", windows: ["main"], permissions: ["core:default", { identifier: "fs:allow-read-file", allow: [{ path: "$HOME/*" }] }, "dialog:default"] }));
   touch(root, "src-tauri/capabilities/more.json", JSON.stringify({ permissions: ["core:default", "shell:allow-open"] }));
   touch(root, "src-tauri/capabilities/notes.txt", "ignored");
-  assert.deepEqual(mod.readTauriCapabilities(root), ["core:default", "fs:allow-read-file", "dialog:default", "shell:allow-open"]);
+  const scoped = { identifier: "fs:allow-read-file", allow: [{ path: "$HOME/*" }] };
+  assert.deepEqual(mod.readTauriCapabilities(root), ["core:default", scoped, "dialog:default", "shell:allow-open"], "object permissions keep their fs scope");
   const main = named(plugins(), "shipvo-desktop");
   main.configResolved({ root, plugins: [] });
   const tags = main.transformIndexHtml.handler("");
   assert.equal(tags[0].tag, "script");
   assert.equal(tags[0].injectTo, "head-prepend");
   const g = {}; new Function("globalThis", tags[0].children)(g);
-  assert.deepEqual(g.__SHIPVO_TAURI_CAPABILITIES__, ["core:default", "fs:allow-read-file", "dialog:default", "shell:allow-open"]);
+  assert.deepEqual(g.__SHIPVO_TAURI_CAPABILITIES__, ["core:default", scoped, "dialog:default", "shell:allow-open"]);
   assert.equal(mod.readTauriCapabilities(tmp()), null);
   const none = named(plugins(), "shipvo-desktop"); none.configResolved({ root: tmp(), plugins: [] });
   assert.deepEqual(none.transformIndexHtml.handler(""), [], "a project with no capabilities gets no tag");
+});
+
+test("tauri.conf.json becomes globalThis.__SHIPVO_TAURI_CONFIG__, with the @tauri-apps/api version", () => {
+  process.env.SHIPVO_DESKTOP = "1";
+  const root = tmp();
+  touch(root, "src-tauri/tauri.conf.json", JSON.stringify({ productName: "Tide", version: "1.2.3", identifier: "dev.tide.app" }));
+  touch(root, "package.json", JSON.stringify({ dependencies: { "@tauri-apps/api": "^2.1.0" } }));
+  assert.deepEqual(mod.readTauriConfig(root), { identifier: "dev.tide.app", productName: "Tide", version: "1.2.3", tauriVersion: "2.1.0" });
+  const main = named(plugins(), "shipvo-desktop");
+  main.configResolved({ root, plugins: [] });
+  const tag = main.transformIndexHtml.handler("").find((t) => /__SHIPVO_TAURI_CONFIG__/.test(t.children || ""));
+  const g = {}; new Function("globalThis", tag.children)(g);
+  assert.equal(g.__SHIPVO_TAURI_CONFIG__.identifier, "dev.tide.app");
+  assert.equal(mod.readTauriConfig(tmp()), null);
 });

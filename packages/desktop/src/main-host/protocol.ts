@@ -29,12 +29,16 @@
 // Wire encoding: every message goes through the structured-clone encoder (electron/clone.ts), so Date, Map, Set,
 // typed arrays, BigInt and undefined survive in IPC arguments and results.
 //
+// Files of the simulated desktop (see main-host/simfs.mjs): the main process writes real files for simulated paths
+//   main -> page  fs.sync  { op: "write" | "mkdir" | "rm", path, b64? }   mirror a change into the page's simulated fs
+//   main -> page  req fs.read { path }  -> base64 text of a file that exists only in the page's simulated fs, or null
+//
 // One way, main -> page
 //   main -> page  log  { kind, detail }                                 adds a simulated log entry (kinds `ipc.*`, `window.*`...)
 
 export const MESSAGE_TYPES = [
   "main.hello", "page.hello", "main.bye", "req", "res", "evt",
-  "ipc.send", "ipc.invoke", "ipc.result", "ipc.to", "log", "close.request", "close.reply",
+  "ipc.send", "ipc.invoke", "ipc.result", "ipc.to", "log", "close.request", "close.reply", "fs.sync",
 ] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
 
@@ -47,6 +51,7 @@ export const REQUEST_METHODS = [
   "clipboard.writeText", "clipboard.clear",
   "shell.openExternal", "shell.showItemInFolder", "shell.openPath", "shell.beep", "shell.trashItem",
   "theme.set",
+  "fs.read",
   "shortcut.register", "shortcut.unregister", "shortcut.unregisterAll",
 ] as const;
 export type RequestMethod = (typeof REQUEST_METHODS)[number];

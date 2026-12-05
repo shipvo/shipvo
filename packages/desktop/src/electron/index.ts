@@ -41,7 +41,7 @@ const event = (): IpcRendererEvent => ({ sender: ipcRenderer, senderId: 0 });
 function dispatch(channel: string, args: unknown[]): void {
   for (const entry of [...(listeners.get(channel) ?? [])]) {
     if (entry.once) removeEntry(channel, entry.fn);
-    try { entry.fn(event(), ...args); } catch (err) { console.error(`ipcRenderer listener for "${channel}" threw`, err); }
+    try { entry.fn(event(), ...args.map(intoThisRealm)); } catch (err) { console.error(`ipcRenderer listener for "${channel}" threw`, err); }
   }
 }
 function removeEntry(channel: string, fn: IpcListener): void {
@@ -56,6 +56,15 @@ function add(channel: string, fn: IpcListener, once: boolean): void {
   if (!list) listeners.set(channel, (list = []));
   list.push({ fn, once });
   if (!unlisten) unlisten = getIpcChannel().listen(myWindowId(), (ch, args) => dispatch(ch, args));
+}
+
+/**
+ * Re-creates a value in this window's own realm. The page script that carries IPC lives on the top page, so what it hands over
+ * (Date, Map, Set, typed arrays) belongs to another realm and `instanceof` would fail in the app. Electron clones into the
+ * renderer the same way.
+ */
+function intoThisRealm<T>(value: T): T {
+  try { return structuredClone(value); } catch { return value; }
 }
 
 function noMainMessage(call: string, channel: string): string {
@@ -85,7 +94,7 @@ export const ipcRenderer = {
       return Promise.reject(new Error(noMainMessage("ipcRenderer.invoke", channel)));
     }
     record("ipc.invoke", { channel, windowId: myWindowId() });
-    return transport.invoke(myWindowId(), channel, args).catch((err: unknown) => {
+    return transport.invoke(myWindowId(), channel, args).then((v: unknown) => intoThisRealm(v)).catch((err: unknown) => {
       const text = err instanceof Error ? err.message : String(err);
       throw new Error(`Error invoking remote method '${channel}': ${text}`);
     });
@@ -132,7 +141,7 @@ function bridgeCopy(value: unknown, dropped: string[], where: string, seen = new
   if (value === null || typeof value !== "object") return value;
   const obj = value as object;
   if (seen.has(obj)) return seen.get(obj);
-  if (obj instanceof Promise) return obj.then((v) => bridgeCopy(v, dropped, where + " (resolved)"));
+  if (typeof (obj as { then?: unknown }).then === "function") return Promise.resolve(obj).then((v) => bridgeCopy(v, dropped, where + " (resolved)"));
   if (obj instanceof Error) { dropped.push(where + ": Error keeps only its message"); const e = new Error(obj.message); e.name = obj.name; return e; }
   if (obj instanceof Date || obj instanceof RegExp || obj instanceof Map || obj instanceof Set || obj instanceof ArrayBuffer || ArrayBuffer.isView(obj)) return obj;
   if (Array.isArray(obj)) {

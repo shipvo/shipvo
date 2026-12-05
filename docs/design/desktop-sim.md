@@ -1,6 +1,6 @@
 # Desktop simulator: design and build contract
 
-Status: in build on branch `desktop-sim`. This file is the contract between the parallel work streams. If you need to change a name defined here, stop and report it; do not change it on your own.
+Status: built. This file was the contract between the parallel work streams. Where the code later moved on, the code and `docs/desktop-sim.md` are right: `windows.close` returns a promise and has `destroy`, `closeAll` and `onCloseRequested` beside it; the agent `window` message names the window in `window_id`; the host follows the real desktops as recorded in `docs/design/desktop-native-study.md`.
 
 ## Goal
 

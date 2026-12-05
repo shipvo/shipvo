@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Notes</title>
+  <style>body{font:14px system-ui,sans-serif;margin:16px}textarea{display:block;width:95%;height:90px;margin:8px 0}button{margin:0 6px 6px 0}</style>
+</head>
+<body>
+  <h1>Notes</h1>
+  <p id="platform"></p>
+  <p id="main-platform"></p>
+  <textarea id="text" aria-label="Note text"></textarea>
+  <button id="save">Save</button>
+  <button id="save-direct">Save as (direct fs)</button>
+  <button id="notify">Remind me</button>
+  <button id="echo">Echo</button>
+  <button id="refresh">Refresh list</button>
+  <p id="status" role="status"></p>
+  <pre id="echo-out"></pre>
+  <ul id="files" aria-label="Saved notes"></ul>
+  <script type="module" src="renderer.js"></script>
+</body>
+</html>
