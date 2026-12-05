@@ -85,6 +85,7 @@ export function createClient(win?: Window): DesktopClient {
     log: () => host().log(), clearLog: () => host().clearLog(), record: (k, d) => host().record(k, d),
     on: ((e: never, cb: never) => host().on(e, cb)) as DesktopHost["on"],
     describe: () => host().describe(), refresh: () => host().refresh(),
+    get appRunning() { return host().appRunning; }, setAppRunning: (on: boolean) => host().setAppRunning(on),
     window: mine,
   };
 }

@@ -65,7 +65,7 @@ export function createMenuLayer(ctx: MenuLayerCtx) {
     const shown = items.filter((i) => isVisible(i));
     for (const item of shown) {
       if (isSeparator(item)) { el.appendChild(h(doc, "hr", { role: "separator", class: "sd-menu-sep" })); continue; }
-      const kind = kindOf(item);
+      const kind = kindOf(item, os);
       const enabled = isEnabled(item);
       const label = labelOf(item);
       const acc = acceleratorOf(item, os);
@@ -110,7 +110,7 @@ export function createMenuLayer(ctx: MenuLayerCtx) {
   function openSub(s: Session, parent: Level, row: HTMLElement, item: MenuItem) {
     const depth = s.levels.indexOf(parent) + 1;
     closeLevelsFrom(s, depth);
-    const sub = submenuOf(item) ?? [];
+    const sub = submenuOf(item, ctx.os()) ?? [];
     row.setAttribute("aria-expanded", "true");
     renderLevel(s, sub, { x: 0, y: 0 }, [...parent.path, labelOf(item)], labelOf(item), row);
   }
@@ -150,7 +150,7 @@ export function createMenuLayer(ctx: MenuLayerCtx) {
         const idx = top.rows.indexOf(row);
         const visible = top.items.filter((i) => isVisible(i) && !isSeparator(i));
         const item = idx >= 0 ? visible[idx] : undefined;
-        if (item && hasSubmenu(item) && isEnabled(item)) { e.preventDefault?.(); openSub(s, top, row, item); const sub = s.levels[s.levels.length - 1]; sub.rows[0]?.focus?.(); }
+        if (item && hasSubmenu(item, ctx.os()) && isEnabled(item)) { e.preventDefault?.(); openSub(s, top, row, item); const sub = s.levels[s.levels.length - 1]; sub.rows[0]?.focus?.(); }
         return true;
       }
       case "ArrowLeft": if (s.levels.length > 1) { e.preventDefault?.(); closeLevelsFrom(s, s.levels.length - 1); top.owner?.focus?.(); } return true;

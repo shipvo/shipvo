@@ -14,7 +14,12 @@ const seeded = (os = "linux") => {
     [j(home, "Documents", "a.txt")]: "A", [j(home, "Documents", "b.md")]: "B", [j(home, "Documents", "c.txt")]: "C",
     [j(home, "Documents", "sub", "deep.txt")]: "D", [j(home, "Downloads", "z.zip")]: "Z",
   });
-  return { ...t, docs: t.host.paths.get("documents"), j, home };
+  const docs = t.host.paths.get("documents");
+  // Dialogs start in Downloads; these tests work in Documents, so they say so.
+  const open = t.host.dialog.open.bind(t.host.dialog), save = t.host.dialog.save.bind(t.host.dialog);
+  t.host.dialog.open = (o = {}) => open({ defaultPath: docs, ...o });
+  t.host.dialog.save = (o = {}) => save({ defaultPath: docs, ...o });
+  return { ...t, docs, j, home };
 };
 
 test("an open dialog is a labelled modal dialog with the contract's parts and classes", () => {

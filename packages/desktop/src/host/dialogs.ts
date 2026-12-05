@@ -43,7 +43,8 @@ export function messageBox(ctx: DialogCtx, o: MessageBoxOptions, done: (r: Messa
   const label = o.title || o.message;
   const { scrim, dlg } = shell(ctx, "message", label, o.windowId);
   dlg.setAttribute("data-type", o.type ?? "none");
-  const cancelGuess = buttons.findIndex((b) => /^(cancel|no|close)$/i.test(b.trim()));
+  // Electron: cancelId defaults to the first button labelled "cancel" or "no", else 0.
+  const cancelGuess = buttons.findIndex((b) => /^(cancel|no)$/i.test(b.trim()));
   const cancelId = o.cancelId ?? (cancelGuess >= 0 ? cancelGuess : 0);
   const defaultId = o.defaultId ?? 0;
   let checked = false; let finished = false;
@@ -69,11 +70,20 @@ export function messageBox(ctx: DialogCtx, o: MessageBoxOptions, done: (r: Messa
     scrim.remove(); ctx.unregister(rec);
     done({ response, checked }, how);
   }
-  buttons.forEach((text, i) => row.appendChild(button(ctx, text, i === defaultId, () => finish(i, "button"), { "data-index": String(i) })));
+  // Button order follows the platform: windows puts the "do it" button first and the cancel button last;
+  // mac and linux put the cancel button first and the default button last.
+  const indexes = buttons.map((_b, i) => i);
+  const primary = indexes.includes(defaultId) ? defaultId : 0;
+  const cancelIdx = indexes.includes(cancelId) && cancelId !== primary ? cancelId : -1;
+  const others = indexes.filter((i) => i !== primary && i !== cancelIdx);
+  const ordered = ctx.os() === "windows"
+    ? [primary, ...others, ...(cancelIdx >= 0 ? [cancelIdx] : [])]
+    : [...(cancelIdx >= 0 ? [cancelIdx] : []), ...others, primary];
+  for (const i of ordered) row.appendChild(button(ctx, buttons[i], i === defaultId, () => finish(i, "button"), { "data-index": String(i) }));
   dlg.appendChild(row);
   dlg.addEventListener("keydown", (e: Event) => { if ((e as KeyboardEvent).key === "Escape") { e.preventDefault?.(); finish(cancelId, "escape"); } });
   ctx.overlay().appendChild(scrim); ctx.register(rec);
-  (row.children[defaultId] as HTMLElement | undefined)?.focus?.();
+  (Array.from(row.children).find((c) => c.getAttribute("data-index") === String(defaultId)) as HTMLElement | undefined)?.focus?.();
   return rec;
 }
 
@@ -89,16 +99,19 @@ type FileOpts = (OpenDialogOptions | SaveDialogOptions) & { properties?: OpenDia
 
 export function fileDialog(ctx: DialogCtx, mode: "open" | "save", o: FileOpts, done: (paths: string[] | null, how: string) => void): DialogRecord {
   const doc = ctx.doc; const api = ctx.pathApi();
-  const props = mode === "open" ? (o.properties && o.properties.length ? o.properties : ["openFile" as const]) : [];
+  let props = mode === "open" ? (o.properties && o.properties.length ? o.properties : ["openFile" as const]) : [];
+  // On windows and linux an open dialog is either a file picker or a folder picker: with both, the folder picker wins.
+  if (ctx.os() !== "mac" && props.includes("openFile") && props.includes("openDirectory")) props = props.filter((p) => p !== "openFile");
   const wantFiles = mode === "save" || props.includes("openFile");
   const wantDirs = mode === "open" && props.includes("openDirectory");
+  const showHidden = !!(o as { showHiddenFiles?: boolean }).showHiddenFiles;
   const multi = mode === "open" && props.includes("multiSelections");
   const label = o.title || (mode === "open" ? (wantDirs && !wantFiles ? "Select Folder" : "Open") : "Save");
   const filters = o.filters ?? [];
   const { scrim, dlg } = shell(ctx, mode, label, o.windowId);
 
   // Where to start: a folder, or a file whose folder we open and whose name we fill in.
-  let dirPath = ctx.places().find((p) => p.name === "Documents")?.path ?? api.resolve("/", "/");
+  let dirPath = ctx.places().find((p) => p.name === "Downloads")?.path ?? api.resolve("/", "/");
   let nameValue = "";
   if (o.defaultPath) {
     const abs = ctx.resolve(o.defaultPath); const st = ctx.fs.stat(abs);
@@ -123,7 +136,7 @@ export function fileDialog(ctx: DialogCtx, mode: "open" | "save", o: FileOpts, d
   const select = h(doc, "select", { "aria-label": "File type", "data-role": "filter" });
   filters.forEach((f, i) => select.appendChild(h(doc, "option", { value: String(i), text: `${f.name} (${f.extensions.map((x) => "*." + x.replace(/^\./, "")).join(", ")})` })));
   select.appendChild(h(doc, "option", { value: String(filters.length), text: "All files (*.*)" }));
-  const primaryLabel = mode === "save" ? "Save" : wantDirs && !wantFiles ? "Select Folder" : "Open";
+  const primaryLabel = (o as { buttonLabel?: string }).buttonLabel || (mode === "save" ? "Save" : wantDirs && !wantFiles ? "Select Folder" : "Open");
   const primary = button(ctx, primaryLabel, true, () => confirm(), { "data-role": "confirm" });
   const cancelBtn = button(ctx, "Cancel", false, () => finish(null, "cancel"), { "data-role": "cancel" });
 
@@ -149,7 +162,7 @@ export function fileDialog(ctx: DialogCtx, mode: "open" | "save", o: FileOpts, d
     for (const p of placeButtons) { if (p.path === dirPath) p.el.setAttribute("aria-current", "true"); else p.el.removeAttribute("aria-current"); }
     let entries: { name: string; isDirectory: boolean }[] = [];
     try { entries = ctx.fs.readdir(dirPath); } catch { setStatus("Cannot read " + dirPath); }
-    entries = entries.filter((e) => e.isDirectory || passes(activeFilter(), e.name));
+    entries = entries.filter((e) => (showHidden || !e.name.startsWith(".")) && (e.isDirectory || passes(activeFilter(), e.name)));
     entries.sort((a, b) => (a.isDirectory === b.isDirectory ? 0 : a.isDirectory ? -1 : 1));
     for (const e of entries) {
       const selectable = e.isDirectory ? wantDirs : wantFiles && mode === "open";

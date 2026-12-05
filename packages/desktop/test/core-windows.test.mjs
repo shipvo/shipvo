@@ -143,7 +143,7 @@ test("the window event reports each action with the window's info", () => {
   t.host.windows.setTitle("a", "T"); t.host.windows.minimize("a"); t.host.windows.restore("a"); t.host.windows.maximize("a"); t.host.windows.close("a");
   off();
   t.host.windows.create({ id: "z" });
-  assert.deepEqual(seen, ["create:a", "focus:a", "move:a", "resize:a", "title:a", "minimize:a", "focus:a", "restore:a", "maximize:a", "close:a"]);
+  assert.deepEqual(seen, ["create:a", "focus:a", "move:a", "resize:a", "title:a", "minimize:a", "focus:a", "restore:a", "maximize:a", "close-requested:a", "close:a"]);
   let closed; t.host.on("window", (e) => { if (e.action === "close") closed = e.info; });
   t.host.windows.close("z");
   assert.equal(closed.id, "z");

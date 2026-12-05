@@ -41,7 +41,7 @@ export type WindowInfo = {
 };
 export type WindowAction =
   | "create" | "close" | "focus" | "blur" | "minimize" | "maximize" | "restore" | "move" | "resize"
-  | "title" | "menu" | "show" | "hide" | "fullscreen" | "load";
+  | "title" | "menu" | "show" | "hide" | "fullscreen" | "load" | "close-requested" | "zoom";
 /** What the `"window"` event carries. `info` is the last known state (also for `close`). */
 export type WindowEvent = { action: WindowAction; id: string; info: WindowInfo };
 
@@ -67,6 +67,10 @@ export type HostEventMap = {
   change: DesktopState;
   window: WindowEvent;
   log: LogEntry;
+  /** mac only: the dock icon was clicked. `hasVisibleWindows` is false when every window is closed or minimized. */
+  activate: { hasVisibleWindows: boolean };
+  /** The last window closed. `willQuit` is the platform default: true on windows and linux, false on mac. */
+  "window-all-closed": { willQuit: boolean };
 };
 
 // ---- fs ----
@@ -102,8 +106,12 @@ export type FileFilter = { name: string; extensions: string[] };
 export type OpenDialogOptions = {
   title?: string; defaultPath?: string; filters?: FileFilter[];
   properties?: ("openFile" | "openDirectory" | "multiSelections")[]; windowId?: string;
+  /** The label of the confirm button (Electron `buttonLabel`). */
+  buttonLabel?: string;
+  /** Show files and folders whose names start with a dot. Off by default. */
+  showHiddenFiles?: boolean;
 };
-export type SaveDialogOptions = { title?: string; defaultPath?: string; filters?: FileFilter[]; windowId?: string };
+export type SaveDialogOptions = { title?: string; defaultPath?: string; filters?: FileFilter[]; windowId?: string; buttonLabel?: string; showHiddenFiles?: boolean };
 export type MessageBoxOptions = {
   type?: "none" | "info" | "warning" | "error" | "question"; title?: string; message: string; detail?: string;
   buttons?: string[]; defaultId?: number; cancelId?: number; checkboxLabel?: string; windowId?: string;
@@ -119,18 +127,39 @@ export type DesktopDialog = {
 
 export type DesktopClipboard = { readText(): string; writeText(text: string): void; clear(): void };
 
-export type NotificationOptions = { title: string; body?: string; silent?: boolean; id?: string };
-export type NotificationInfo = { id: string; title: string; body: string; silent: boolean; t: number };
+export type NotificationOptions = {
+  title: string; body?: string; silent?: boolean; id?: string;
+  /** Remove the toast after this many milliseconds. Without it a toast stays until it is clicked or closed. */
+  timeoutMs?: number;
+};
+export type NotificationInfo = { id: string; title: string; body: string; silent: boolean; t: number; closed?: "click" | "close" | "timeout" | "replaced" };
 export type DesktopNotifications = {
   show(opts: NotificationOptions): string;
   list(): NotificationInfo[];
+  /** Every notification shown since the last reset, including closed ones (the notification centre). */
+  history(): NotificationInfo[];
   click(id: string): boolean;
   close(id: string): boolean;
   on(event: "click" | "close", cb: (n: NotificationInfo) => void): () => void;
 };
 
-export type TrayOptions = { id?: string; tooltip?: string; title?: string; menu?: MenuItem[] };
-export type TrayInfo = { id: string; tooltip: string; title: string; menu: MenuItem[] };
+export type TrayOptions = {
+  id?: string; tooltip?: string; title?: string; menu?: MenuItem[];
+  /** Open the menu on a left click. Default: mac true, windows and linux false. */
+  menuOnLeftClick?: boolean;
+  /** Open the menu on a right click. Default: true. */
+  menuOnRightClick?: boolean;
+};
+export type TrayInfo = { id: string; tooltip: string; title: string; menu: MenuItem[]; menuOnLeftClick: boolean; menuOnRightClick: boolean };
+export type TrayEventName = "click" | "right-click" | "double-click" | "middle-click" | "mouse-enter" | "mouse-leave" | "mouse-move";
+export type TrayEvent = {
+  type: TrayEventName; id: string; button: "left" | "right" | "middle"; count: number;
+  position: { x: number; y: number }; rect: { x: number; y: number; width: number; height: number };
+  /** The same as `position` (x, y) and `rect` (bounds), under the names the stand-ins read. */
+  x: number; y: number; bounds: { x: number; y: number; width: number; height: number };
+  /** True when this click opened the tray menu. */
+  openedMenu: boolean;
+};
 export type DesktopTray = {
   create(opts?: TrayOptions): string;
   update(id: string, patch: Partial<Omit<TrayOptions, "id">>): boolean;
@@ -138,6 +167,12 @@ export type DesktopTray = {
   /** Opens the tray item's menu. Resolves with the chosen item's id (or label), or null when dismissed or when there is no menu. */
   click(id: string): Promise<string | null>;
   list(): TrayInfo[];
+  /** Pointer events on the tray icon as the platform reports them. Linux reports click, right-click and double-click only. */
+  on(event: TrayEventName, cb: (e: TrayEvent) => void): () => void;
+  /** Does what a real pointer does on the tray icon on this OS: emits the event and opens the menu when the platform would. */
+  simulate(id: string, event: "click" | "right-click" | "double-click" | "middle-click"): Promise<string | null>;
+  /** The icon's rectangle in desktop pixels, or null. */
+  rect(id: string): { x: number; y: number; width: number; height: number } | null;
 };
 
 export type DesktopShortcuts = {
@@ -161,12 +196,24 @@ export type DesktopTheme = { get(): "light" | "dark"; set(v: "light" | "dark"): 
 
 // ---- windows and menu api ----
 
+/** Return false (or a promise of false) to stop a window from closing. */
+export type CloseHandler = (e: { id: string; info: WindowInfo }) => boolean | void | Promise<boolean | void>;
 export type DesktopWindows = {
   create(opts?: WindowOptions): WindowInfo;
   list(): WindowInfo[];
   get(id: string): WindowInfo | null;
   focus(id: string): void;
-  close(id: string): void;
+  /** Asks the window to close: close-request handlers run first and any of them can veto. Resolves true when the window closed. Synchronous when no handler is async. */
+  close(id: string): Promise<boolean>;
+  /** Closes a window without asking (Electron destroy(), Tauri destroy()). */
+  destroy(id: string): void;
+  /** Asks every window to close, one after the other; stops at the first veto. Resolves true when all closed. */
+  closeAll(): Promise<boolean>;
+  onCloseRequested(id: string, handler: CloseHandler): () => void;
+  /** The area windows can use (the desktop without the bars). */
+  workArea(): WindowBounds;
+  setZoom(id: string, factor: number): void;
+  getZoom(id: string): number;
   minimize(id: string): void;
   maximize(id: string): void;
   restore(id: string): void;
@@ -224,6 +271,9 @@ export type DesktopHost = {
   clearLog(): void;
   /** Adds a simulated log entry. The stand-ins use it for `ipc.*` and `invoke.*`. */
   record(kind: string, detail?: Record<string, unknown>): void;
+  /** Whether the app counts as running. On mac a running app with no windows keeps its dock icon; click it to get an "activate" event. */
+  readonly appRunning: boolean;
+  setAppRunning(running: boolean): void;
   on<K extends keyof HostEventMap>(event: K, cb: (payload: HostEventMap[K]) => void): () => void;
   control: DesktopControl;
   describe(): string;

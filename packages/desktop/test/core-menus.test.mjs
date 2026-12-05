@@ -82,7 +82,8 @@ test("the in-window menu appears on windows and linux, from the application menu
   const t = makeHost({ os: "windows" });
   t.host.windows.create({ id: "a" }); t.host.windows.create({ id: "b" });
   const winMenu = (id) => t.part("window-menu", t.parts("window").find((w) => w.getAttribute("data-window-id") === id));
-  assert.equal(winMenu("a"), null);
+  // An app that never sets a menu gets the default one.
+  assert.deepEqual(t.parts("window-menu-item", winMenu("a")).map((b) => b.textContent), ["File", "Edit", "View", "Window"]);
   t.host.menu.setApplicationMenu(fileMenu());
   assert.deepEqual(t.parts("window-menu-item", winMenu("a")).map((b) => b.textContent), ["File", "View"]);
   assert.deepEqual(t.parts("window-menu-item", winMenu("b")).map((b) => b.textContent), ["File", "View"]);
@@ -94,7 +95,7 @@ test("the in-window menu appears on windows and linux, from the application menu
   assert.equal(t.host.windows.getMenu("b"), null);
   t.host.menu.setApplicationMenu(null);
   assert.equal(t.host.menu.getApplicationMenu(), null);
-  assert.equal(winMenu("a"), null);
+  assert.equal(winMenu("a") === null, true);
 });
 
 test("mac draws the application menu in the global menu bar, not in the window", () => {
@@ -259,7 +260,7 @@ test("shortcuts: register, duplicate, press, unregister, unregisterAll", () => {
   assert.equal(t.host.shortcuts.register("not a key", () => {}), false);
   assert.equal(t.host.shortcuts.isRegistered("Ctrl+Shift+K"), true);
   assert.equal(t.host.shortcuts.press("Ctrl+Shift+K"), true); assert.equal(n, 1);
-  assert.equal(t.host.shortcuts.press("Ctrl+Q"), false);
+  assert.equal(t.host.shortcuts.press("Ctrl+Alt+Z"), false);
   t.host.shortcuts.unregister("Ctrl+Shift+K");
   assert.equal(t.host.shortcuts.press("Ctrl+Shift+K"), false);
   t.host.shortcuts.register("F5", () => n++); t.host.shortcuts.register("F6", () => n++);
@@ -273,7 +274,7 @@ test("press falls back to an application menu item with that accelerator", () =>
   t.host.menu.setApplicationMenu(fileMenu(log));
   assert.equal(t.host.shortcuts.press("Cmd+S"), true);
   assert.equal(t.host.shortcuts.press("CmdOrCtrl+Shift+S"), true);
-  assert.equal(t.host.shortcuts.press("CmdOrCtrl+Q"), false);
+  assert.equal(t.host.shortcuts.press("CmdOrCtrl+Alt+Z"), false);
   assert.deepEqual(log, ["save", "saveas"]);
 });
 

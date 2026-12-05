@@ -31,6 +31,14 @@ function fromBase64(b64: string): Uint8Array {
 }
 const bytesOf = (n: FileNode): Uint8Array => (n.t !== undefined ? encoder.encode(n.t) : n.b !== undefined ? fromBase64(n.b) : new Uint8Array(0));
 
+// Windows file names: no < > : " | ? * or control characters, no trailing space or period, no reserved device names (also with an extension).
+const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+export function isValidWindowsName(name: string): boolean {
+  if (/[<>:"|?*\u0000-\u001f]/.test(name)) return false;
+  if (/[ .]$/.test(name)) return false;
+  return !WIN_RESERVED.test(name.split(".")[0]);
+}
+
 const dir = (): DirNode => ({ d: true, m: Date.now(), c: {} });
 
 export type StorageLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
@@ -81,6 +89,7 @@ export function createFs(opts: { getOs: () => DesktopOS; app: string; storage?: 
   const treeOf = (os: DesktopOS): DirNode => (trees[os] ??= seedTree(os)) as DirNode;
 
   const insensitive = () => opts.getOs() !== "linux";
+  const checkName = (name: string, syscall: string, path: string) => { if (opts.getOs() === "windows" && !isValidWindowsName(name)) throw fsError("EINVAL", syscall, path); };
   function childKey(d: DirNode, name: string): string | null {
     if (Object.prototype.hasOwnProperty.call(d.c, name)) return name;
     if (!insensitive()) return null;
@@ -146,6 +155,7 @@ export function createFs(opts: { getOs: () => DesktopOS; app: string; storage?: 
       const name = keys[keys.length - 1];
       const ck = childKey(parent, name);
       if (ck !== null && parent.c[ck].d) throw fsError("EISDIR", "open", path);
+      if (ck === null) checkName(name, "open", path);
       const node: FileNode = { d: false, m: Date.now() };
       if (typeof data === "string") node.t = data; else node.b = toBase64(data);
       parent.c[ck ?? name] = node; parent.m = node.m;
@@ -169,7 +179,7 @@ export function createFs(opts: { getOs: () => DesktopOS; app: string; storage?: 
         let cur = treeOf(opts.getOs()); let made = false;
         for (let i = 0; i < keys.length; i++) {
           const ck = childKey(cur, keys[i]);
-          if (ck === null) { const nd = dir(); cur.c[keys[i]] = nd; cur = nd; made = true; continue; }
+          if (ck === null) { if (!(opts.getOs() === "windows" && i === 0)) checkName(keys[i], "mkdir", path); const nd = dir(); cur.c[keys[i]] = nd; cur = nd; made = true; continue; }
           const next = cur.c[ck];
           if (!next.d) throw fsError(i === keys.length - 1 ? "EEXIST" : "ENOTDIR", "mkdir", path);
           cur = next;
@@ -179,6 +189,7 @@ export function createFs(opts: { getOs: () => DesktopOS; app: string; storage?: 
       }
       if (!keys.length || find(keys).node) throw fsError("EEXIST", "mkdir", path);
       const parent = needParentDir(keys, path, "mkdir");
+      checkName(keys[keys.length - 1], "mkdir", path);
       parent.c[keys[keys.length - 1]] = dir(); parent.m = Date.now();
       save();
     },
@@ -203,6 +214,7 @@ export function createFs(opts: { getOs: () => DesktopOS; app: string; storage?: 
       if (!tk.length) throw fsError(src.d ? "ENOTEMPTY" : "EISDIR", "rename", to);
       const toParent = needParentDir(tk, to, "rename");
       const tname = tk[tk.length - 1];
+      if (childKey(toParent, tname) === null) checkName(tname, "rename", to);
       const existingKey = childKey(toParent, tname);
       if (existingKey !== null && !same) {
         const ex = toParent.c[existingKey];

@@ -69,7 +69,7 @@ test("the tray draws items through the chrome, updates them, and click opens the
   assert.ok(t.host.describe().includes("Open menu"));
   t.click(t.$$(".sd-menu-item", t.part("menu"))[0]);
   assert.equal(await p, "open"); assert.deepEqual(log, ["open"]);
-  t.click(t.part("tray-item")); assert.ok(t.part("menu")); t.host.menu.closeAll();
+  t.part("tray-item").dispatchEvent({ type: "contextmenu", bubbles: true }); assert.ok(t.part("menu")); t.host.menu.closeAll();
   assert.equal(await t.host.tray.click("missing"), null);
   assert.equal(t.host.tray.remove(id), true); assert.equal(t.host.tray.remove(id), false);
   assert.equal(t.parts("tray-item").length, 0);
@@ -131,7 +131,7 @@ test("describe() summarises the OS, windows, menu, dialog, tray and notification
   const p = t.host.dialog.message({ title: "Sure?", message: "Really?", buttons: ["Yes", "No"] });
   const d = t.host.describe();
   assert.match(d, /- main "Notes" 640x480 at 10,20 \(focused\)/); assert.match(d, /- side .*\(minimized\)/);
-  assert.match(d, /Menu bar: File, Edit/); assert.match(d, /Tray: Sync/); assert.match(d, /"Hi" \(there\)/);
+  assert.match(d, /Menu bar: Notes, File, Edit/); assert.match(d, /Tray: Sync/); assert.match(d, /"Hi" \(there\)/);
   assert.match(d, /Open dialog: message box "Sure\?": Really\?; buttons: Yes \| No/);
   t.key("Escape"); await p;
   assert.match(t.host.describe(), /No dialog open/);
@@ -147,7 +147,7 @@ test("control.seedFiles seeds the fs; reset puts the desktop back", async () => 
   t.host.shortcuts.register("Ctrl+Q", () => {}); t.host.clipboard.writeText("c"); t.host.control.answerDialog({ response: 1 });
   t.host.control.reset();
   assert.deepEqual(t.host.windows.list().map((w) => [w.id, w.maximized, w.width]), [["main", false, 300]]);
-  assert.equal(t.host.menu.getApplicationMenu(), null); assert.equal(t.host.windows.getMenu("main"), null);
+  assert.equal(t.host.menu.getApplicationMenu().length, 4); assert.equal(t.host.windows.getMenu("main").length, 4);
   assert.deepEqual(t.host.tray.list(), []); assert.deepEqual(t.host.notifications.list(), []);
   assert.equal(t.host.shortcuts.isRegistered("Ctrl+Q"), false); assert.equal(t.host.clipboard.readText(), "");
   assert.equal(t.host.fs.exists("/home/me/Documents/s.txt"), false);
