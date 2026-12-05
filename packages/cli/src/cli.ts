@@ -14,6 +14,7 @@ import { smoke } from "./smoke.js";
 import { sim } from "./sim.js";
 import { preview } from "./preview.js";
 import { run } from "./run.js";
+import { isDesktopRun, runDesktop } from "./run-desktop.js";
 import { keys, login, mcp } from "./login.js";
 import { verifyPointer } from "./verify.js";
 import { signingKey } from "./signing.js";
@@ -44,7 +45,7 @@ switch (cmd) {
   case "explore": process.exitCode = await explore(rest); break;
   case "lumi": process.exitCode = await lumi(rest); break;
   case "smoke": process.exitCode = await smoke(rest); break;
-  case "run": process.exitCode = await run(rest); break;
+  case "run": process.exitCode = isDesktopRun(rest) ? await runDesktop(rest) : await run(rest); break;
   case "preview": await preview(rest); break;
   case "publish": await publish(rest); break;
   case "promote": await promote(rest); break;

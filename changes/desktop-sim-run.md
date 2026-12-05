@@ -1,0 +1,5 @@
+- `@shipvo/cli`: new `shipvo run windows|mac|linux` opens the app's web build on a simulated Windows, macOS or Linux desktop in your browser, next to `shipvo run android|ios`. It builds with `SHIPVO_DESKTOP=1` into `.shipvo/desktop-dist/`, rebuilds and reloads when you save, and shows build errors in a banner. Options: `--port`, `--no-open`, `--dir <folder>`, `--build "<command>"`, `--main <file>`, `--no-main`.
+- The agent channel (`/__shipvo/agent`) answers desktop messages: `screen` (one accessibility tree of the menu bar, taskbar or dock, tray, dialogs, menus, toasts and every window's app), `click` (left or right, single or double), `type`, `key` (`CmdOrCtrl+Shift+S`), `scroll`, `drag`, `menu`, `window`, `set_desktop`, `desktop_log` and `desktop_reset`. `tap` and `back` still work.
+- A second channel, `/__shipvo/main`, relays between the page and an Electron main-process host, with the same loopback, Host, Origin and token checks.
+- `.shipvo/run.json` now says `windows`, `mac` or `linux` in `platform` for a desktop run.
+- Migration: none. Phone runs are unchanged. `@shipvo/cli` now depends on `@shipvo/desktop`.

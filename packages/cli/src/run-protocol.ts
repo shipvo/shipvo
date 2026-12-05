@@ -6,7 +6,12 @@ export const AGENT_PATH = "/__shipvo/agent";
 export type AgentRole = "screen" | "driver";
 
 /** Contents of `.shipvo/run.json` while `shipvo run` is up. */
-export type RunInfo = { port: number; platform: "android" | "ios"; app: string; token: string; pid: number };
+export type RunInfo = { port: number; platform: "android" | "ios" | "windows" | "mac" | "linux"; app: string; token: string; pid: number };
+
+/** The main-process relay of `shipvo run windows|mac|linux`: `main` is the Node host that runs the app's Electron main file, `page` is the frame page. */
+export const MAIN_PATH = "/__shipvo/main";
+export type MainRole = "main" | "page";
+export const isMainRole = (v: string | null): v is MainRole => v === "main" || v === "page";
 
 /** Driver to screen: ask the page to do something. `id` pairs the reply with the request. */
 export type DriverMessage = { id: number; type: string; [key: string]: unknown };

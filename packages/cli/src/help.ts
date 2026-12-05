@@ -19,6 +19,7 @@ Start
   run android|ios [--no-open] [--port n] [--lan]  Open the app in a phone frame in your browser (no Playwright)
                               --lan also serves it to a phone on your Wi-Fi: URL + QR code, token required
   run android|ios --native    Run on an emulator or simulator with npx expo run:android / run:ios
+  run windows|mac|linux [--no-open] [--port n] [--dir folder] [--build "cmd"] [--main file] [--no-main]  Open the app's web build on a simulated Windows, macOS or Linux desktop in your browser: window chrome, menus, file dialogs, tray and notifications; an agent drives it over the same channel
   explore [--max-depth 3] [--max-steps 100] [--seed 1] [--flows [signup,login,search,add-to-cart,checkout]] [--fail-on-findings] [--changed-from <sha>] [--issues-dir <dir>] [--save-tests <dir>] [--json]  Walk the app in the simulator, write explore-report.md and .json
   lumi [android|ios] [--ui-port 4547] [--no-open]  Open the app on Shipvo Phone with the Lumi sidebar: live feed, findings, coverage, and a command box (test my app, test <flow>, stop, replay bug <n>)
   preview [--json]            Publish a public 24-hour preview link (here.now, no account)
