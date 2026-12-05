@@ -1,0 +1,3 @@
+- `@shipvo/desktop`: stand-ins for Tauri v2 under `src/tauri/`, one file per upstream module: `core`, `event`, `window`, `webviewWindow`, `webview`, `dpi`, `app`, `path`, `menu`, `tray`, and the plugins `dialog`, `fs`, `clipboard-manager`, `notification`, `shell`, `os`, `global-shortcut`, `store`, `opener`. The root `index.ts` exports the same namespaces as `@tauri-apps/api`, plus `invoke`.
+- `@shipvo/desktop/tauri/mocks`: `registerCommands`, `clearCommands`, `hasCommand` (and `mockIPC`) give Rust commands a JavaScript mock; an unmocked command rejects with a message saying what to add to `shipvo.desktop.mocks.ts` and is logged as `invoke.unmocked`.
+- Migration: none; new files.
