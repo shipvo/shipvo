@@ -1,0 +1,5 @@
+- `@shipvo/desktop`: new README with install, quick starts for Electron with Vite and for Tauri, the `desktop` client by area (windows, menus, dialogs, file system, paths, clipboard, notifications, tray, shortcuts, shell, theme, log), the Electron and Tauri stand-ins, how to write a unit test with `control` and a real-browser test, and the export paths.
+- Docs: new `docs/desktop-sim.md`, the guide to `shipvo run windows|mac|linux`: options, how the Vite plugin swaps the desktop APIs, what each skin follows, the simulated file system, Electron and Tauri apps, the agent channel with every message type, and the log.
+- Docs: `docs/cli.md` describes `shipvo run windows|mac|linux` and its options next to `run android|ios`.
+- Docs: the README lists `@shipvo/desktop` in the package table and says desktop apps (Electron and Tauri) run on Windows, macOS and Linux skins.
+- Migration: none; documentation only.

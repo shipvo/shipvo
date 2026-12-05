@@ -334,6 +334,23 @@ What a row looks like when you rotate the release key (see [Key rotation](key-ro
 - If the app cannot build for web, the command exits with code 1 and names the module or file that failed.
 - Ctrl+C stops the server.
 
+### `shipvo run windows|mac|linux`
+
+`shipvo run windows`, `shipvo run mac` or `shipvo run linux` opens a desktop app's web build (Electron or Tauri) on a simulated Windows, macOS or Linux desktop in your browser: window frames, menus, taskbar or dock, tray, file dialogs and notifications. It builds with `SHIPVO_DESKTOP=1` into `.shipvo/desktop-dist/`, serves the desktop at `/` and your build under `/app/`, and rebuilds and reloads when you save. Add the Vite plugin `@shipvo/desktop/vite` to your app first. Guide: [Run a desktop app on Windows, macOS and Linux](desktop-sim.md).
+
+| Option | What it does |
+| --- | --- |
+| `--no-open` | Print the address and do not open a browser. |
+| `--port <n>` | Serve on this port (default: any free port). |
+| `--dir <folder>` | Serve this built web folder and skip the build. Cannot be combined with `--build`. |
+| `--build "<cmd>"` | Build with this command instead of `npx vite build --outDir .shipvo/desktop-dist --base ./`. It runs with `SHIPVO_DESKTOP=1` and must write to `.shipvo/desktop-dist`. |
+| `--main <file>` | Run this Electron main file. Default: `main` in `package.json` when `electron` is a dependency. |
+| `--no-main` | Run no main process. Cannot be combined with `--main`. |
+
+- The command needs Node 22.13 or newer. Running an Electron main file needs Node 22.15 or newer.
+- An agent drives the page over the same agent channel as `run android|ios` (`/__shipvo/agent`, roles `screen` and `driver`), with desktop messages such as `screen`, `click`, `type`, `key`, `menu`, `window`, `set_desktop` and `desktop_log`. `.shipvo/run.json` has `platform` set to `windows`, `mac` or `linux`.
+- A build error shows in a banner above the desktop. The last good build keeps running. Ctrl+C stops the server and the main process.
+
 ## `shipvo promote`
 
 Widens a staged release to more bands. It reads a test report and refuses to widen a release whose flows failed.
